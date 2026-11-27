@@ -39,6 +39,8 @@ mod zip;
 /// Where new versions are published; the "Check for updates" button opens it.
 pub const RELEASES_URL: &str = "https://github.com/petro-pixel/glassgram/releases/latest";
 
+const APP_NAME: &str = "Glassgram Dev";
+
 fn main() -> eframe::Result {
     errlog::install_panic_hook();
     // The mini app window runs as a separate process of the same executable.
@@ -51,12 +53,12 @@ fn main() -> eframe::Result {
     let icon = eframe::egui::IconData { width: logo.width(), height: logo.height(), rgba: logo.into_raw() };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Glassgram")
-            .with_app_id("io.github.petro_pixel.Glassgram")
+            .with_title(APP_NAME)
+            .with_app_id("io.github.petro_pixel.GlassgramDev")
             .with_inner_size([1120.0, 740.0])
             .with_min_inner_size([760.0, 520.0])
             .with_icon(icon),
         ..Default::default()
     };
-    eframe::run_native("Glassgram", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, demo)))))
+    eframe::run_native(APP_NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, demo)))))
 }

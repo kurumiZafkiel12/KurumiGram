@@ -4,10 +4,21 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Session, cache and settings: `~/.local/share/glassgram` (or `$XDG_DATA_HOME`) on Linux,
-/// `%APPDATA%\glassgram` on Windows, `~/Library/Application Support/glassgram` on macOS.
+/// Keep development sessions, cache and settings separate from released Glassgram builds.
 pub fn data_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("glassgram")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("glassgram-dev")
+}
+
+/// Use the system's Simplified Chinese fallback on Windows.
+pub fn chinese_font() -> Option<Vec<u8>> {
+    #[cfg(target_os = "windows")]
+    {
+        let fonts = PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts");
+        return ["msyh.ttc", "simsun.ttc", "msyh.ttf"].iter()
+            .find_map(|name| std::fs::read(fonts.join(name)).ok());
+    }
+    #[cfg(not(target_os = "windows"))]
+    None
 }
 
 /// The user's Downloads folder (localised names included, e.g. «Завантаження»).

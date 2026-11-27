@@ -305,6 +305,12 @@ impl App {
     /// One message (not an album) with its reply quote, comments button and the jump highlight.
     #[allow(clippy::too_many_arguments)]
     fn message_row(&self, ui: &mut Ui, peer: PeerId, chat: &ChatInfo, msgs: &[&Msg], m: &Msg, topic: Option<i32>, group: bool, jump: Option<(PeerId, i32, f64)>, now: f64) -> Option<Action> {
+        if m.local_deleted {
+            ui.label(egui::RichText::new(l!("Видалено · локальна копія", "Deleted · local copy")).color(ink_dim()));
+            ui.label(m.text.as_str());
+            self.message_archive.show_versions(ui, m);
+            return None;
+        }
         // In channels views replace ticks; in "Saved Messages" there is nobody to read.
         let ticks = |m: &Msg| (m.out && !matches!(chat.kind, ChatKind::Channel | ChatKind::Saved)).then_some(m.id <= chat.read_out);
         let mut action = None;
@@ -350,6 +356,9 @@ impl App {
         };
         if let Some(a) = bubble(ui, shown.as_ref().unwrap_or(m), look, reply, photo, sticker) {
             action = Some(a);
+        }
+        if !chat.noforwards {
+            self.message_archive.show_versions(ui, m);
         }
         self.want_translation(ui, peer, m, bubble_top);
         if m.rich {

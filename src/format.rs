@@ -425,9 +425,15 @@ pub fn install_fonts(ctx: &eframe::egui::Context) {
     // Colour emoji go before egui's old monochrome ones but after Ubuntu: the emoji font also
     // has digits, `#` and `*` (for keycaps), which must stay plain text.
     fonts.font_data.insert(EMOJI.into(), Arc::new(FontData::from_static(NOTO_COLOR_EMOJI)));
-    let fallback: Vec<String> = std::iter::once(EMOJI.to_owned())
+    let mut fallback: Vec<String> = std::iter::once(EMOJI.to_owned())
         .chain(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default())
         .collect();
+    if let Some(bytes) = crate::platform::chinese_font() {
+        let name = "system-chinese".to_owned();
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+        fallback.push(name.clone());
+        fonts.families.entry(FontFamily::Monospace).or_default().push(name);
+    }
     for (name, bytes) in FACES {
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
         let chain = std::iter::once(name.to_owned()).chain(fallback.iter().cloned()).collect();

@@ -147,7 +147,7 @@ impl App {
             Ev::Topics { peer, topics } => {
                 self.forum.topics.insert(peer, topics);
             }
-            Ev::TopicHistory { peer, topic, msgs, older } => {
+            Ev::TopicHistory { peer, topic, mut msgs, older } => {
                 if older {
                     self.loading_older = false;
                 }
@@ -156,6 +156,9 @@ impl App {
                     self.forum.exhausted.insert((peer, topic));
                 }
                 let last = msgs.last().map(|m| m.id);
+                if !self.chats.iter().any(|chat| chat.id == peer && chat.noforwards) {
+                    self.message_archive.restore_page(peer, Some(topic), &mut msgs, older);
+                }
                 // Topics share the chat history: merge without duplicates and keep order by id.
                 let list = self.history.entry(peer).or_default();
                 for m in msgs {
@@ -164,7 +167,7 @@ impl App {
                     }
                 }
                 list.sort_by_key(|m| m.id);
-                if !older
+                if !self.message_archive.prefs.hide_read && !older
                     && let Some(max_id) = last
                     && let Some(t) = self.forum.topics.get_mut(&peer).and_then(|ts| ts.iter_mut().find(|t| t.id == topic))
                     && t.unread > 0

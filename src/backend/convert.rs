@@ -268,6 +268,9 @@ pub(super) fn convert(m: &Message, names: &Names) -> Msg {
         ts: m.date().as_second(),
         day: day(m.date()),
         edited: m.edit_date().is_some(),
+        archivable: matches!(&m.raw, tl::enums::Message::Message(x)
+            if x.ttl_period.is_none() && !x.noforwards && x.media.is_none()),
+        local_deleted: false,
         reply_to: m.reply_to_message_id(),
         reply_quote: reply_header(m).filter(|h| h.quote).and_then(|h| h.quote_text.clone()).filter(|t| !t.is_empty()),
         // `reply_to_peer_id` is set only for replies to another chat.

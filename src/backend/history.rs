@@ -6,7 +6,7 @@ impl Worker {
     /// Opening chats and paging through their history, typing status.
     pub(super) async fn history_cmd(&mut self, cmd: Cmd) -> Result<(), String> {
         match cmd {
-            Cmd::OpenChat(peer) => {
+            Cmd::OpenChat { peer, mark_read } => {
                 // Cache first: the chat opens instantly and offline; the server replaces the page later.
                 if let Some(c) = &self.out.cache {
                     let msgs = c.history(peer, None, PAGE).await;
@@ -18,7 +18,9 @@ impl Worker {
                 let r = self.peer_ref(peer)?;
                 let msgs = self.fetch_history(&client, r, None).await?;
                 self.out.send(Ev::History { peer, msgs, older: false });
-                let _ = client.mark_as_read(r).await;
+                if mark_read {
+                    let _ = client.mark_as_read(r).await;
+                }
                 Ok(())
             }
             Cmd::LoadOlder { peer, before } => {

@@ -11,23 +11,23 @@
 
 [Setup]
 ; Keep this id: Windows matches upgrades and the uninstaller by it.
-AppId={{C8CA7836-2DCF-41F2-9E27-BF39F48D70DB}
-AppName=Glassgram
+AppId={{A767D82D-4A6D-4CC6-A253-4D09C2A20F67}
+AppName=Glassgram Dev
 AppVersion={#AppVersion}
 AppPublisher=petro-pixel
 ; Code signing (SignPath) checks these against the release version.
 VersionInfoVersion={#NumVersion}
-VersionInfoProductName=Glassgram
+VersionInfoProductName=Glassgram Dev
 VersionInfoProductVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
 AppPublisherURL=https://github.com/petro-pixel/glassgram
 AppSupportURL=https://github.com/petro-pixel/glassgram/issues
-DefaultDirName={autopf}\Glassgram
-DefaultGroupName=Glassgram
+DefaultDirName={autopf}\Glassgram Dev
+DefaultGroupName=Glassgram Dev
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
-OutputBaseFilename=Glassgram-{#AppVersion}-setup
+OutputBaseFilename=Glassgram-Dev-{#AppVersion}-setup
 SetupIconFile=..\icons\glassgram.ico
 UninstallDisplayIcon={app}\glassgram.exe
 Compression=lzma2/max
@@ -43,6 +43,7 @@ CloseApplications=yes
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
+Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -56,10 +57,10 @@ Source: "..\..\dist\ffmpeg\LICENSE.txt"; DestDir: "{app}"; DestName: "FFMPEG-LIC
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Glassgram"; Filename: "{app}\glassgram.exe"
-Name: "{autodesktop}\Glassgram"; Filename: "{app}\glassgram.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Glassgram Dev"; Filename: "{app}\glassgram.exe"
+Name: "{autodesktop}\Glassgram Dev"; Filename: "{app}\glassgram.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\glassgram.exe"; Description: "{cm:LaunchProgram,Glassgram}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\glassgram.exe"; Description: "{cm:LaunchProgram,Glassgram Dev}"; Flags: nowait postinstall skipifsilent
 
-; The session and settings in %APPDATA%\glassgram stay after uninstalling, as with Telegram Desktop.
+; The session and settings in %APPDATA%\glassgram-dev stay after uninstalling.

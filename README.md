@@ -52,6 +52,8 @@ your account, and opens bot mini apps and links only when you do.
 
 ## Running from source
 
+Glassgram Dev uses its own `glassgram-dev` data directory. In **Settings → Chat Settings**, each account can enable local retention of deleted text and previous text revisions, or suppress automatic read receipts and typing indicators. Retention applies to ordinary incoming text available in loaded history or received recently while this client is running. Entries expire after seven days and can be cleared from the same settings page. The local archive is stored as readable JSON under the account's data folder. Explicitly marking a chat as read remains available. In `--demo`, the same page can simulate a deletion or edit without connecting to Telegram.
+
 ```sh
 cargo run --release -- --demo   # demo with made-up chats (in English), no network
 cargo run --release             # real account

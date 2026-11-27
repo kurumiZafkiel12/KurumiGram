@@ -532,7 +532,31 @@ impl App {
     }
 
     fn chats_page(&mut self, ui: &mut Ui) {
+        let mut demo_event = None;
         egui::ScrollArea::vertical().id_salt("settings-chats").auto_shrink(false).show(ui, |ui| {
+            section_title(ui, l!("Локальна історія повідомлень", "Local message history"));
+            let prefs = &mut self.message_archive.prefs;
+            let mut changed = ui.checkbox(&mut prefs.keep_deleted, l!("Зберігати видалені повідомлення", "Keep deleted messages")).changed();
+            changed |= ui.checkbox(&mut prefs.keep_edits, l!("Зберігати історію редагувань", "Keep edit history")).changed();
+            hint(ui, l!("Звичайний текст, який отримав цей клієнт, зберігається на цьому пристрої до 7 днів.", "Plain text received by this client is kept on this device for up to 7 days."));
+            if ui.button(l!("Очистити локальну історію", "Clear local history")).clicked() {
+                self.clear_message_archive();
+            }
+            ui.add_space(10.0);
+            section_title(ui, l!("Режим привида", "Ghost mode"));
+            let prefs = &mut self.message_archive.prefs;
+            changed |= ui.checkbox(&mut prefs.hide_read, l!("Не надсилати автоматичні підтвердження прочитання", "Suppress automatic read receipts")).changed();
+            changed |= ui.checkbox(&mut prefs.hide_typing, l!("Не надсилати індикатор набору", "Suppress typing indicator")).changed();
+            if changed {
+                self.message_archive.save();
+            }
+            if self.demo {
+                ui.horizontal(|ui| {
+                    if ui.button(l!("Демо видалення", "Demo deletion")).clicked() { demo_event = Some(true); }
+                    if ui.button(l!("Демо редагування", "Demo edit")).clicked() { demo_event = Some(false); }
+                });
+            }
+            ui.add_space(10.0);
             section_title(ui, l!("Тема", "Theme"));
             let themes = [(settings::Theme::System, l!("Як у системі", "System")), (settings::Theme::Dark, l!("Темна", "Dark")), (settings::Theme::Light, l!("Світла", "Light"))];
             choice(ui, "theme", &mut self.settings.theme, &themes, 122.0);
@@ -566,6 +590,9 @@ impl App {
             ui.checkbox(&mut s.suggest_stickers, l!("Пропонувати стікери за емодзі", "Suggest stickers by emoji"));
             ui.checkbox(&mut s.loop_stickers, l!("Повторювати анімовані стікери", "Loop animated stickers"));
         });
+        if let Some(delete) = demo_event {
+            self.demo_archive_event(delete);
+        }
     }
 
     fn folders_page(&mut self, ui: &mut Ui) {

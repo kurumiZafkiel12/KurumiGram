@@ -296,6 +296,7 @@ impl App {
                 self.send(Cmd::LoadPeerColors);
             }
             Ev::LoggedOut => {
+                self.message_archive.forget();
                 // Other accounts remain: remove this one and move to the next.
                 if self.accounts.list.len() > 1 {
                     let gone = self.accounts.active;

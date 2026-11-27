@@ -133,6 +133,7 @@ mod urlauth;
 mod userqr;
 mod layout;
 mod motion;
+mod message_archive;
 use chatlist::sort_chats;
 use newchat::NewChat;
 
@@ -569,6 +570,7 @@ pub struct App {
     background: Vec<accounts_ui::Background>,
     /// Demo mode: no network and no account switching.
     demo: bool,
+    message_archive: message_archive::MessageArchive,
     /// Input field height in the last frame; space is reserved for it at the bottom of the history.
     composer_h: f32,
     /// Forum topics, the open topic and the topic editor.
@@ -777,6 +779,7 @@ impl App {
 
     /// Backend for the active account; with saved api_id/api_hash we connect right away.
     fn start_backend(&mut self) {
+        self.message_archive = message_archive::MessageArchive::load(self.accounts.active);
         let session = accounts::session_path(self.accounts.active);
         self.backend = Some(backend::spawn(self.ctx.clone(), session));
         self.send_autodl();
@@ -886,6 +889,7 @@ impl App {
             accounts_menu: accounts_ui::AccountsMenu::default(),
             background: Vec::new(),
             demo: false,
+            message_archive: message_archive::MessageArchive::default(),
             composer_h: COMPOSER_H,
             forum: forum::Forum::default(),
             layout: layout::Layout::default(),
@@ -1006,6 +1010,9 @@ impl App {
 
 
     fn send(&mut self, cmd: Cmd) {
+        if matches!(&cmd, Cmd::Typing(_)) && self.message_archive.prefs.hide_typing {
+            return;
+        }
         match &self.backend {
             Some(b) => {
                 let _ = b.tx.send(cmd);
@@ -1015,6 +1022,9 @@ impl App {
     }
 
     pub fn push_event(&mut self, ev: Ev) {
+        if let Ev::HistoryCleared(peer) | Ev::ChatRemoved(peer) = &ev {
+            self.message_archive.clear_peer(*peer);
+        }
         if !matches!(ev, Ev::Image { .. } | Ev::Qr(_)) {
             self.busy = false;
         }
@@ -1068,7 +1078,10 @@ impl App {
             Ev::BotStart { peer, param } => {
                 self.bot_start.insert(peer, param);
             }
-            Ev::History { peer, msgs, older } => {
+            Ev::History { peer, mut msgs, older } => {
+                if !self.chats.iter().any(|chat| chat.id == peer && chat.noforwards) {
+                    self.message_archive.restore_page(peer, None, &mut msgs, older);
+                }
                 if older {
                     self.loading_older = false;
                     self.exhausted.insert(peer, msgs.is_empty());
@@ -1086,15 +1099,29 @@ impl App {
             Ev::MediaReplaced(m) => self.on_media_replaced(m),
             Ev::PollVotes { peer, id, more, voters, next } => self.on_poll_votes(peer, id, more, voters, next),
             Ev::Edited(m) => {
-                if let Some(x) = self.history.get_mut(&m.peer).and_then(|l| l.iter_mut().find(|x| x.id == m.id)) {
+                let protected = self.chats.iter().any(|chat| chat.id == m.peer && chat.noforwards);
+                let old = self.history.get_mut(&m.peer).and_then(|l| l.iter_mut().find(|x| x.id == m.id));
+                if !protected {
+                    self.message_archive.edit_live(&m, old.as_deref());
+                }
+                if let Some(x) = old {
                     *x = m;
                 }
             }
             Ev::Deleted { ids, peer } => {
+                if self.selected.is_some_and(|selected| message_archive::deletion_matches(peer, selected)) {
+                    self.picked.retain(|id| !ids.contains(id));
+                }
                 for (p, list) in self.history.iter_mut() {
-                    if peer.is_none_or(|c| c == *p) {
-                        list.retain(|m| !ids.contains(&m.id));
+                    if !message_archive::deletion_matches(peer, *p) {
+                        continue;
                     }
+                    let protected = self.chats.iter().any(|chat| chat.id == *p && chat.noforwards);
+                    list.retain_mut(|m| !ids.contains(&m.id) || (!protected && self.message_archive.record_delete(m)));
+                }
+                self.message_archive.delete_live(peer, &ids, &self.chats);
+                if self.message_archive.prefs.keep_deleted {
+                    self.message_archive.save();
                 }
             }
             Ev::Image { key, image } => {
@@ -1239,6 +1266,9 @@ impl App {
     }
 
     fn on_new_message(&mut self, m: Msg) {
+        if !self.chats.iter().any(|chat| chat.id == m.peer && chat.noforwards) {
+            self.message_archive.remember_live(&m);
+        }
         // New comment in the open discussion: a reply to the root or to another comment.
         if let Some(c) = self.comments.as_mut()
             && let Some((disc, root)) = c.discussion
@@ -1309,7 +1339,7 @@ impl App {
                 chat.last_text = if m.out { lf!("Ви: {preview}", "You: {preview}") } else { preview };
                 chat.last_time = m.time.clone();
                 chat.last_ts = m.ts;
-                if !open && !m.out {
+                if (!open || self.message_archive.prefs.hide_read) && !m.out {
                     chat.unread += 1;
                 }
                 // As in Telegram: a new message brings chats with unmuted notifications back from the archive.
@@ -1340,13 +1370,14 @@ impl App {
             self.send(Cmd::LoadScheduled(id));
         }
         self.unread_on_open(id);
-        if let Some(c) = self.chat_mut(id) {
+        let mark_read = !self.message_archive.prefs.hide_read;
+        if mark_read && let Some(c) = self.chat_mut(id) {
             c.unread = 0;
             c.unread_mark = false;
         }
         self.draft = self.chat_mut(id).map(|c| c.draft.clone()).unwrap_or_default();
         self.draft_synced = self.draft.clone();
-        self.send(Cmd::OpenChat(id));
+        self.send(Cmd::OpenChat { peer: id, mark_read });
         self.open_chat_view(id);
         self.forum.open = None;
         self.saved_reset(id);
@@ -1595,7 +1626,7 @@ impl App {
         crate::badge::set(unread);
         if unread != self.title_unread {
             self.title_unread = unread;
-            let title = if unread > 0 { format!("Glassgram ({unread})") } else { "Glassgram".to_owned() };
+            let title = if unread > 0 { format!("{} ({unread})", crate::APP_NAME) } else { crate::APP_NAME.to_owned() };
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
             if let Some(t) = &self.tray {
                 t.set_unread(unread);
@@ -1711,6 +1742,7 @@ impl eframe::App for App {
 
         let now = ui.input(|i| i.time);
         self.pump_outbox(now);
+        self.prune_message_archive();
         if self.chats_dirty && now - self.chats_saved_at > CHATS_SAVE_EVERY {
             self.chats_saved_at = now;
             self.save_chats();

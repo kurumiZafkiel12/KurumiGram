@@ -5,7 +5,7 @@
   <parameters>
     <parameter name="version" required="true" />
   </parameters>
-  <pe-file path="Glassgram-${version}-setup.exe" product-name="Glassgram" product-version="${version}">
+  <pe-file path="Glassgram-Dev-${version}-setup.exe" product-name="Glassgram Dev" product-version="${version}">
     <authenticode-sign />
   </pe-file>
 </artifact-configuration>

@@ -205,11 +205,11 @@ fn around(app: &mut App, cmd: Cmd) {
         Cmd::SetNotify { peer, mute_until, silent, sound } => app.push_event(Ev::Notify { peer, state: NotifyState { mute_until, silent, inherit: false, sound } }),
         Cmd::LeaveChat(peer) | Cmd::DeleteChat { peer, .. } => app.push_event(Ev::ChatRemoved(peer)),
         Cmd::ClearHistory { peer, .. } => app.push_event(Ev::HistoryCleared(peer)),
-        Cmd::OpenChat(peer) if !app.demo_history().any(|(p, ..)| p == peer) => {
+        Cmd::OpenChat { peer, .. } if !app.demo_history().any(|(p, ..)| p == peer) => {
             app.push_event(Ev::History { peer, msgs: Vec::new(), older: false });
         }
         // Like the server: opening a chat answers with its history page.
-        Cmd::OpenChat(peer) => {
+        Cmd::OpenChat { peer, .. } => {
             let msgs = app.demo_history().find(|(p, ..)| *p == peer).map(|(_, _, m)| m.clone()).unwrap_or_default();
             app.push_event(Ev::History { peer, msgs, older: false });
         }

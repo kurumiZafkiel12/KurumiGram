@@ -209,7 +209,7 @@ pub enum Cmd {
     QrLogin,
     CancelQr,
     ReloadDialogs,
-    OpenChat(PeerId),
+    OpenChat { peer: PeerId, mark_read: bool },
     LoadOlder { peer: PeerId, before: i32 },
     /// `send_as` (in every send command): the channel or account to post as, where the chat offers a choice.
     Send { peer: PeerId, text: String, reply_to: Option<ReplyTo>, opts: SendOpts, send_as: Option<PeerId> },
@@ -1311,7 +1311,7 @@ impl Worker {
                                 queue.push_front(c);
                                 break Ok(());
                             }
-                            if let (Cmd::OpenChat(peer), Some(cache)) = (&c, &out.cache) {
+                            if let (Cmd::OpenChat { peer, .. }, Some(cache)) = (&c, &out.cache) {
                                 let msgs = cache.history(*peer, None, PAGE).await;
                                 if !msgs.is_empty() {
                                     out.replay(Ev::History { peer: *peer, msgs, older: false });
@@ -1386,7 +1386,7 @@ impl Worker {
             cmd @ (Cmd::SearchChannels(..) | Cmd::SearchApps(..) | Cmd::CheckPostsFlood(..) | Cmd::SearchPosts(..)) => self.search_tabs_cmd(cmd).await,
             cmd @ Cmd::StreamMedia { .. } => self.stream_cmd(cmd).await,
             cmd @ (Cmd::LoadFullPhoto { .. } | Cmd::LoadPhoto { .. } | Cmd::SetAutoDownload(_) | Cmd::Download { .. } | Cmd::LoadMedia { .. } | Cmd::MarkListened { .. } | Cmd::LoadStickerThumbs(..)) => self.media_cmd(cmd).await,
-            cmd @ (Cmd::OpenChat(..) | Cmd::OpenAt { .. } | Cmd::LoadOlder { .. } | Cmd::Typing(..)) => self.history_cmd(cmd).await,
+            cmd @ (Cmd::OpenChat { .. } | Cmd::OpenAt { .. } | Cmd::LoadOlder { .. } | Cmd::Typing(..)) => self.history_cmd(cmd).await,
             cmd @ (Cmd::SetMuted { .. } | Cmd::SetArchived { .. } | Cmd::SetPinned { .. } | Cmd::ReorderPinned { .. } | Cmd::MarkRead(..) | Cmd::MarkUnread(..) | Cmd::SaveDraft { .. } | Cmd::Join(..)) => self.dialogs_cmd(cmd).await,
             cmd @ (Cmd::Reschedule { .. } | Cmd::SendScheduledNow { .. } | Cmd::DeleteScheduled { .. }) => self.scheduled_cmd(cmd).await,
             cmd @ (Cmd::LoadDefaultTtl | Cmd::SetDefaultTtl(_) | Cmd::SetHistoryTtl { .. }) => self.autodelete_cmd(cmd).await,

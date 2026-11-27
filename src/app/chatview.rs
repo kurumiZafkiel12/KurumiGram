@@ -300,7 +300,9 @@ impl App {
     pub(super) fn live_mark(&mut self, peer: PeerId, id: i32, reactions: bool) {
         let focused = self.ctx.input(|i| i.viewport().focused.unwrap_or(true));
         let counted = self.chats.iter().find(|c| c.id == peer).map_or(0, |c| if reactions { c.unread_reactions } else { c.unread_mentions });
-        if self.selected == Some(peer) && self.scroll.at_bottom && focused && !self.lock.on {
+        if !self.message_archive.prefs.hide_read
+            && self.selected == Some(peer) && self.scroll.at_bottom && focused && !self.lock.on
+        {
             match reactions {
                 false => self.send(Cmd::MarkListened { peer, id }),
                 // Reactions are read per chat only: fine while nothing else is waiting.

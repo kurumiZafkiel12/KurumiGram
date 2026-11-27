@@ -648,6 +648,11 @@ pub struct Msg {
     pub ts: i64,
     pub day: String,
     pub edited: bool,
+    /// The server identified this as ordinary, non-expiring message content.
+    #[serde(default)]
+    pub archivable: bool,
+    #[serde(default)]
+    pub local_deleted: bool,
     pub reply_to: Option<i32>,
     /// The part of the replied message this reply quotes.
     #[serde(default)]
@@ -759,6 +764,8 @@ impl Msg {
             ts: 0,
             day: String::new(),
             edited: false,
+            archivable: false,
+            local_deleted: false,
             reply_to: None,
             reply_quote: None,
             reply_elsewhere: None,
