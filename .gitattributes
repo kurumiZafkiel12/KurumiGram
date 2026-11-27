@@ -1,0 +1,4 @@
+# The generated documentation and translation checks compare literal bytes.
+/README.md text eol=lf
+/README.uk.md text eol=lf
+/locales/template.json text eol=lf
