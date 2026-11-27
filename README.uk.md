@@ -39,12 +39,7 @@
 
 ### Політика підпису коду (Code signing policy)
 
-Безкоштовний підпис коду надає [SignPath.io](https://about.signpath.io/), сертифікат — [SignPath Foundation](https://signpath.org/).
-Інсталятор для Windows і `glassgram.exe` збирає й підписує GitHub Actions (`.github/workflows/release.yml`)
-з цього репозиторію; вкладений `ffmpeg.exe` — збірка upstream, ми його не підписуємо.
-
-- Автори й рецензенти: [petro-pixel](https://github.com/petro-pixel)
-- Затверджують підпис: [petro-pixel](https://github.com/petro-pixel)
+Локальні збірки KurumiGram для Windows не підписані. Успадкований процес випуску потребує облікових даних підпису для цього проєкту. Налаштування SignPath для Glassgram описані в [політиці підпису вихідного проєкту](https://github.com/petro-pixel/glassgram#code-signing-policy).
 
 Приватність: програма не передає жодної інформації іншим мережевим системам, якщо цього прямо не попросив
 користувач або той, хто її встановлює чи запускає. Вона з'єднується лише з серверами Telegram, щоб працював

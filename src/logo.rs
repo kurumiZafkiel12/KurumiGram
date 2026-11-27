@@ -1,4 +1,4 @@
-//! App logo (window, tray): a molten glass drop over gold and white dots, rendered in Blender.
+//! KurumiGram's illustrated avatar for the window and tray.
 //! The picture is built into the binary; only the unread badge is drawn on top.
 
 use std::sync::OnceLock;
