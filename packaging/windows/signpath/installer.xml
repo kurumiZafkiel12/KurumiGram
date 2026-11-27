@@ -5,7 +5,7 @@
   <parameters>
     <parameter name="version" required="true" />
   </parameters>
-  <pe-file path="Glassgram-Dev-${version}-setup.exe" product-name="Glassgram Dev" product-version="${version}">
+  <pe-file path="KurumiGram-${version}-setup.exe" product-name="KurumiGram" product-version="${version}">
     <authenticode-sign />
   </pe-file>
 </artifact-configuration>

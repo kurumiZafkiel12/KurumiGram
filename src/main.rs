@@ -39,7 +39,7 @@ mod zip;
 /// Where new versions are published; the "Check for updates" button opens it.
 pub const RELEASES_URL: &str = "https://github.com/petro-pixel/glassgram/releases/latest";
 
-const APP_NAME: &str = "Glassgram Dev";
+const APP_NAME: &str = "KurumiGram";
 
 fn main() -> eframe::Result {
     errlog::install_panic_hook();

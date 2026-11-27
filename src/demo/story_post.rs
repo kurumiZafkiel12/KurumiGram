@@ -1,4 +1,4 @@
-//! Demo story posting: we may post as ourselves or as "Rust Team News"; "Glassgram Dev" lacks
+//! Demo story posting: we may post as ourselves or as "Rust Team News"; "KurumiGram" lacks
 //! boosts. Posted stories stay in the strip for the session, the picked file as their picture.
 
 use std::cell::RefCell;
@@ -12,7 +12,7 @@ use crate::backend::{ChatInfo, ChatKind, Cmd, Ev, ImgKey, Presence, Story, Story
 use crate::i18n::l;
 
 /// Channels offered by `stories.getChatsToSend`: (id, title, can post now).
-const CHANNELS: [(i64, &str, bool); 2] = [(40, "Rust Team News", true), (41, "Glassgram Dev", false)];
+const CHANNELS: [(i64, &str, bool); 2] = [(40, "Rust Team News", true), (41, "KurumiGram", false)];
 
 thread_local! {
     /// Posted this session: the owner and its stories with their files.

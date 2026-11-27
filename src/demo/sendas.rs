@@ -11,7 +11,7 @@ use crate::i18n::{l, lp};
 const GROUP: i64 = 2;
 
 /// Channels we run: (id, title, subscribers, Premium only).
-const CHANNELS: [(i64, &str, i32, bool); 2] = [(40, "Rust Team News", 1_240, false), (41, "Glassgram Dev", 312, true)];
+const CHANNELS: [(i64, &str, i32, bool); 2] = [(40, "Rust Team News", 1_240, false), (41, "KurumiGram", 312, true)];
 
 pub(super) fn handle(app: &mut App, cmd: Cmd) {
     match cmd {

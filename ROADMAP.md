@@ -168,7 +168,7 @@ Needs WebRTC and Telegram's protocol: FFI to `tgcalls` (C++) or pure Rust (`webr
 
 ## 11. Privacy and security
 
-Glassgram Dev adds opt-in, per-account retention of ordinary incoming text from loaded chats or recent live updates, a local edit history, and independent controls for automatic read receipts and typing indicators. Media, protected and expiring messages are outside the archive. Per-chat controls, earlier messages in unopened chats and live service verification remain follow-up work.
+KurumiGram adds opt-in, per-account retention of ordinary incoming text from loaded chats or recent live updates, a local edit history, and independent controls for automatic read receipts and typing indicators. Media, protected and expiring messages are outside the archive. Per-chat controls, earlier messages in unopened chats and live service verification remain follow-up work.
 - ✅ Privacy (phone number, last seen, photo, forwards, calls, voice messages, invites), local passcode
 - ✅ Exceptions in privacy rules: "Always allow" / "Never allow" lists under each rule with people and groups, added through a search picker, removed with ✕; changing the preset keeps them (`inputPrivacyValueAllow/DisallowUsers`, `…ChatParticipants`)
 - ✅ Global settings on the Privacy and Security page: archive and mute new non-contacts (keep unmuted / folder chats archived), hide read time, who can message me (`get/setGlobalPrivacySettings`; other server fields are kept)

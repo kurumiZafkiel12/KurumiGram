@@ -23,7 +23,7 @@ fn tooltip(unread: usize) -> String {
 }
 
 fn open_label() -> &'static str {
-    l!("Відкрити Glassgram", "Open Glassgram")
+    l!("Відкрити KurumiGram", "Open KurumiGram")
 }
 
 fn notifications_label() -> &'static str {
@@ -31,7 +31,7 @@ fn notifications_label() -> &'static str {
 }
 
 fn quit_label() -> &'static str {
-    l!("Закрити Glassgram", "Quit Glassgram")
+    l!("Закрити KurumiGram", "Quit KurumiGram")
 }
 
 /// The tray of the running app; the UI only sees this.
@@ -162,11 +162,11 @@ mod imp {
         }
 
         fn title(&self) -> String {
-            "Glassgram".into()
+            "KurumiGram".into()
         }
 
         fn tool_tip(&self) -> ksni::ToolTip {
-            ksni::ToolTip { title: "Glassgram".into(), description: tooltip(self.unread), ..Default::default() }
+            ksni::ToolTip { title: "KurumiGram".into(), description: tooltip(self.unread), ..Default::default() }
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {

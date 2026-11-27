@@ -12,22 +12,22 @@
 [Setup]
 ; Keep this id: Windows matches upgrades and the uninstaller by it.
 AppId={{A767D82D-4A6D-4CC6-A253-4D09C2A20F67}
-AppName=Glassgram Dev
+AppName=KurumiGram
 AppVersion={#AppVersion}
 AppPublisher=petro-pixel
 ; Code signing (SignPath) checks these against the release version.
 VersionInfoVersion={#NumVersion}
-VersionInfoProductName=Glassgram Dev
+VersionInfoProductName=KurumiGram
 VersionInfoProductVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
 AppPublisherURL=https://github.com/petro-pixel/glassgram
 AppSupportURL=https://github.com/petro-pixel/glassgram/issues
-DefaultDirName={autopf}\Glassgram Dev
-DefaultGroupName=Glassgram Dev
+DefaultDirName={autopf}\KurumiGram
+DefaultGroupName=KurumiGram
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir=..\..\dist
-OutputBaseFilename=Glassgram-Dev-{#AppVersion}-setup
+OutputBaseFilename=KurumiGram-{#AppVersion}-setup
 SetupIconFile=..\icons\glassgram.ico
 UninstallDisplayIcon={app}\glassgram.exe
 Compression=lzma2/max
@@ -57,10 +57,10 @@ Source: "..\..\dist\ffmpeg\LICENSE.txt"; DestDir: "{app}"; DestName: "FFMPEG-LIC
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Glassgram Dev"; Filename: "{app}\glassgram.exe"
-Name: "{autodesktop}\Glassgram Dev"; Filename: "{app}\glassgram.exe"; Tasks: desktopicon
+Name: "{autoprograms}\KurumiGram"; Filename: "{app}\glassgram.exe"
+Name: "{autodesktop}\KurumiGram"; Filename: "{app}\glassgram.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\glassgram.exe"; Description: "{cm:LaunchProgram,Glassgram Dev}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\glassgram.exe"; Description: "{cm:LaunchProgram,KurumiGram}"; Flags: nowait postinstall skipifsilent
 
 ; The session and settings in %APPDATA%\glassgram-dev stay after uninstalling.

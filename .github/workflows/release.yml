@@ -101,7 +101,7 @@ jobs:
         if: env.SIGNPATH_API_TOKEN != ''
         uses: actions/upload-artifact@v7
         with:
-          path: dist/Glassgram-Dev-${{ env.GLASSGRAM_VERSION }}-setup.exe
+          path: dist/KurumiGram-${{ env.GLASSGRAM_VERSION }}-setup.exe
           archive: false
 
       - name: Sign installer
@@ -124,7 +124,7 @@ jobs:
       - name: Use signed installer
         if: env.SIGNPATH_API_TOKEN != ''
         shell: pwsh
-        run: Copy-Item (Get-ChildItem signed-installer -Filter *.exe | Select-Object -First 1).FullName "dist/Glassgram-Dev-$env:GLASSGRAM_VERSION-setup.exe" -Force
+        run: Copy-Item (Get-ChildItem signed-installer -Filter *.exe | Select-Object -First 1).FullName "dist/KurumiGram-$env:GLASSGRAM_VERSION-setup.exe" -Force
 
       - uses: actions/upload-artifact@v4
         with:

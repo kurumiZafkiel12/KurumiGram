@@ -41,8 +41,8 @@ fn main() {
         res.set_icon("packaging/icons/glassgram.ico");
         res.set_manifest_file("packaging/windows/glassgram.manifest");
         // Full version info: antivirus heuristics distrust unsigned exes that say nothing about themselves.
-        res.set("ProductName", "Glassgram Dev");
-        res.set("FileDescription", "Glassgram Dev");
+        res.set("ProductName", "KurumiGram");
+        res.set("FileDescription", "KurumiGram");
         res.set("CompanyName", "petro-pixel");
         res.set("LegalCopyright", "GPL-3.0-or-later, https://github.com/petro-pixel/glassgram");
         res.set("OriginalFilename", "glassgram.exe");
