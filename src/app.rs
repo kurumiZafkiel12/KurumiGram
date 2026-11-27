@@ -134,6 +134,8 @@ mod userqr;
 mod layout;
 mod motion;
 mod message_archive;
+#[cfg(target_os = "windows")]
+mod window_chrome;
 use chatlist::sort_chats;
 use newchat::NewChat;
 
@@ -1749,6 +1751,10 @@ impl eframe::App for App {
         }
         glass::background(ui.painter(), ui.max_rect(), now);
         ui.ctx().request_repaint_after(Duration::from_millis(33));
+        #[cfg(target_os = "windows")]
+        let mut content = window_chrome::content_ui(ui, frame);
+        #[cfg(target_os = "windows")]
+        let ui = &mut content;
 
         // Auto-lock after inactivity.
         if ui.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {

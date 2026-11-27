@@ -17,5 +17,9 @@
   "Demo deletion": "演示撤回",
   "Demo edit": "演示编辑",
   "Original demo text": "原始演示文本",
-  "Edited demo text": "编辑后的演示文本"
+  "Edited demo text": "编辑后的演示文本",
+  "Minimize window": "最小化",
+  "Restore window": "还原窗口",
+  "Maximize window": "最大化",
+  "Close window": "关闭窗口"
 }

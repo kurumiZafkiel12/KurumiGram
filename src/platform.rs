@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(target_os = "windows")]
+pub mod window_chrome;
+
 /// Keep development sessions, cache and settings separate from released Glassgram builds.
 pub fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("glassgram-dev")
