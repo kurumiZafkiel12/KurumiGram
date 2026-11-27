@@ -1,8 +1,8 @@
-# Glassgram
+# KurumiGram
 
 [English](README.md) · **Українська**
 
-Десктопний клієнт Telegram на Rust з інтерфейсом у стилі **Liquid Glass**.
+Десктопний клієнт Telegram на Rust з інтерфейсом у стилі **Liquid Glass**, форк [Glassgram](https://github.com/petro-pixel/glassgram).
 
 <!-- progress -->
 **Готовність за дорожньою картою: 80%** `████████████████░░░░` — 125 готово, 40 частково, 17 попереду ([ROADMAP.md](ROADMAP.md))
@@ -32,10 +32,7 @@
 
 ## Встановлення
 
-Готові збірки — на сторінці [Releases](https://github.com/petro-pixel/glassgram/releases); у них уже є
-ключі Telegram API та ffmpeg, тож лишається тільки ввійти за номером телефону:
-- **Windows**: `Glassgram-<версія>-setup.exe`;
-- **Linux**: `Glassgram.flatpak` — `flatpak install --user Glassgram.flatpak`, потім `flatpak run io.github.petro_pixel.Glassgram`.
+Інсталятор Windows x64, `KurumiGram-<версія>-setup.exe`, доступний на сторінці [Releases KurumiGram](https://github.com/kurumiZafkiel12/KurumiGram/releases). Для входу потрібні власні ідентифікатор і хеш Telegram API. Режим `--demo` працює без підключення до Telegram.
 
 ### Політика підпису коду (Code signing policy)
 
