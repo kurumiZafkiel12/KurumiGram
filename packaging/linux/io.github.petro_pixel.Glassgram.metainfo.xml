@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.petro_pixel.Glassgram</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Glassgram</name>
+  <summary>Telegram client with a liquid glass interface</summary>
+  <summary xml:lang="uk">Клієнт Telegram з інтерфейсом «рідкого скла»</summary>
+  <developer id="io.github.petro_pixel">
+    <name>petro-pixel</name>
+  </developer>
+  <description>
+    <p>An unofficial desktop Telegram client written in Rust. The layout follows Telegram Desktop;
+      panels, menus and the composer are drawn as translucent glass.</p>
+    <p xml:lang="uk">Неофіційний десктопний клієнт Telegram на Rust. Структура — як у Telegram Desktop,
+      панелі, меню й поле вводу — напівпрозоре скло.</p>
+    <p>Glassgram is not affiliated with Telegram FZ-LLC.</p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Chats in the dark theme</caption>
+      <image type="source" width="1120" height="740">https://raw.githubusercontent.com/petro-pixel/glassgram/main/assets/screenshots/dark-en.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Chats in the light theme</caption>
+      <image type="source" width="1120" height="740">https://raw.githubusercontent.com/petro-pixel/glassgram/main/assets/screenshots/light-en.png</image>
+    </screenshot>
+  </screenshots>
+  <launchable type="desktop-id">io.github.petro_pixel.Glassgram.desktop</launchable>
+  <url type="homepage">https://github.com/petro-pixel/glassgram</url>
+  <url type="bugtracker">https://github.com/petro-pixel/glassgram/issues</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.8.0" date="2026-11-23">
+      <description>
+        <p>Telegram Business; an AI editor for drafts; stealth mode in stories; bot games, giveaways, invoices and ephemeral bot replies; communities; paid message settings; fact checks and member tags; Emoji 17; rich messages in the reader; sending a location or a contact; forwarding and commenting as a channel; whole-chat translation with album captions and a real language detector.</p>
+      </description>
+    </release>
+    <release version="0.7.0" date="2026-11-12">
+      <description>
+        <p>The interface in every language Telegram Desktop offers, with proper plural forms; MTProto and SOCKS5 proxies switched without a restart; spring animations and chat content blurred under the glass; animated custom emoji in messages; message effects and view-once photos and videos; sending as a channel; name colours, profile colour and emoji status; voice transcription and AI summaries of long posts; translating whole chats; a music player with a queue; profile stories, albums and the archive; attachment menu bots and logging in to websites with Telegram; send when online; retracting votes and stopping polls; folders sent as zip archives; an unread badge on the taskbar or dock icon.</p>
+      </description>
+    </release>
+    <release version="0.6.1" date="2026-11-10">
+      <description>
+        <p>Search tabs (chats, channels, apps, posts, media), sticker sets and saved GIFs, checklists and poll results, administration (admin rights, bans, join requests, invite links), My Stars, custom emoji in messages, a video player with seeking, full screen and picture-in-picture that streams large videos, chat wallpapers and themes, username QR codes, notification sounds and ringtones, Reply and Mark as read in notifications, narrow and wide window modes, a formatting bar over selected text, clearer glass with a refracting rim, smaller binaries.</p>
+      </description>
+    </release>
+    <release version="0.6.0" date="2026-11-08">
+      <description>
+        <p>Chat list density, sensitive content filter, connected websites, auto-delete timers, data and storage with cache limits, emoji games, account self-destruct, an error log, media auto-download by chat type, chat reactions and anti-spam for admins, accessibility options (reduce transparency, increase contrast, reduce motion), glass context menus and tooltips, recent actions and author signatures in channels, shared folders by link.</p>
+      </description>
+    </release>
+    <release version="0.5.1" date="2026-10-27">
+      <description>
+        <p>Bugfix: pinned chats and folders open on click again instead of being dragged, and their context menus work. The Windows executable carries a manifest and full version information.</p>
+      </description>
+    </release>
+    <release version="0.5.0" date="2026-10-26">
+      <description>
+        <p>Security hardening: safe links, safe file names, asking before hidden links and received programs. Saved Messages by source, search filters by type and sender, days with media in the calendar, stories, gifts and personal channels in profiles, emoji suggestions, reporting messages, opening chats at the first unread message, a send queue without duplicates, a memory budget for pictures. Large internal refactor.</p>
+      </description>
+    </release>
+    <release version="0.4.0" date="2026-10-26">
+      <description>
+        <p>Mini apps, sponsored messages, notifications for chats, contacts, translation, jump to date, polls and quizzes, privacy exceptions, group and channel editing, birthdays, bot start links, similar channels.</p>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-10-24">
+      <description>
+        <p>Windows installer and Flatpak, PipeWire microphone, Lucide icons, localisation files.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-10-24"/>
+  </releases>
+</component>

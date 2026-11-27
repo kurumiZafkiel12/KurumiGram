@@ -1,0 +1,117 @@
+[package]
+name = "glassgram"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Telegram client with a liquid glass UI"
+build = "build.rs"
+
+[dependencies]
+arboard = "3.7"
+base64 = "0.23.1"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+dirs = "6"
+eframe = "0.37.0"
+# Colour emoji (format.rs): egui's own text renderer draws COLR glyphs with vello_cpu once this
+# feature is on. Already in the build via eframe, pure Rust.
+epaint = { version = "0.37.0", features = ["color_fonts"] }
+# Emoji properties (Unicode 17) and grapheme clusters for skin tones and big-emoji messages
+# (emoji.rs). Both already in the build via epaint, pure Rust.
+unicode-properties = { version = "0.1.4", default-features = false, features = ["emoji"] }
+unicode-segmentation = "1.13"
+grammers-client = { version = "0.11", features = ["proxy"] }
+grammers-session = "0.11.0"
+# Two-step verification (backend/password.rs): grammers' SRP proof for the current password, and the
+# same crates it uses (all already in the build, pure Rust) to hash a new one.
+grammers-crypto = "0.11"
+num-bigint = "0.5"
+pbkdf2 = "0.13"
+hmac = "0.13"
+sha2-11 = { package = "sha2", version = "0.11" }
+getrandom = "0.4"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+jiff = "0.2"
+# SVG path parsing for the Lucide icons; already pulled in by the renderer, pure Rust.
+kurbo = "0.13"
+# Reads the Lucide SVG files in assets/icons; already in the build, pure Rust.
+roxmltree = "0.21"
+# The same SQLite that grammers uses for the session: no new system libraries needed.
+libsql = { version = "0.10", default-features = false, features = ["core"] }
+# File types for documents we upload ourselves; grammers uses the same crate, pure Rust.
+mime_guess = "2"
+# Animated (.tgs) stickers: velato reads Lottie, vello_cpu (already in the build via egui) draws it,
+# flate2 (already in the build) unpacks the gzip. All pure Rust.
+velato = { version = "0.12", default-features = false }
+vello_cpu = "0.2"
+flate2 = "1"
+open = "5"
+qrcode = { version = "0.14", default-features = false }
+# Glyph outlines for text in pictures drawn on the CPU (the username QR); already in the build, pure Rust.
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+rfd = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# MTProto proxies (backend/proxy.rs): AES-256-CTR and CRC32, both already in the build, pure Rust.
+aes = "0.9"
+ctr = "0.10"
+crc32fast = "1"
+sys-locale = "0.3"
+# Spell checking in the composer (spell.rs): reads Hunspell .aff/.dic dictionaries, pure Rust.
+spellbook = "0.4"
+# Downloading those dictionaries over HTTPS: rustls with ring (needs only a C compiler, like SQLite)
+# and the bundled webpki roots, so no system TLS library on any OS.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+tokio = { version = "1.54.1", features = ["full"] }
+
+# Desktop notifications: D-Bus via zbus on Linux (pure Rust), WinRT toasts on Windows, Notification Center on macOS.
+notify-rust = { version = "4.11", default-features = false, features = ["z"] }
+
+# Mini app windows (webview.rs): the system WebView — WebView2 on Windows, WKWebView on macOS,
+# WebKitGTK on Linux. The one exception to "no system dev libraries": Linux builds need
+# libwebkit2gtk-4.1-dev; the Flatpak gets it from the GNOME runtime.
+wry = "0.57"
+tao = "0.37"
+whatlang = "0.18"
+
+# Tray: StatusNotifierItem over D-Bus on Linux, without GTK or other system libraries.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+# The unread badge on the dock icon (badge.rs): the Unity LauncherEntry signal. Already in the build via ksni.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
+# Tray on Windows and macOS (on Linux it would need GTK, so ksni is used there).
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
+# Hiding the window to the tray and bringing it back (its HWND).
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# The unread badge as a taskbar overlay icon (ITaskbarList3 is COM, which windows-sys doesn't wrap).
+# Already in the build via eframe.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# The unread badge on the dock tile. Already in the build via wry.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+
+[features]
+# Release builds with keys built in: no API ID / hash screen, "Retry" when offline (see build.rs).
+no-key-screen = []
+
+[build-dependencies]
+# The exe icon on Windows (MSVC resource compiler); pure Rust, does nothing elsewhere.
+winresource = "0.1"
+
+# Smaller, stripped release binaries. `strip` removes symbol names (no readable function
+# names in the shipped exe); LTO + one codegen unit + size-level opt shrink the code; `abort`
+# drops the unwinding tables (the panic hook in errlog.rs still runs, we never catch_unwind).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
