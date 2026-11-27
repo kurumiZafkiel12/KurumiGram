@@ -34,7 +34,7 @@ KurumiGram 是基于 Glassgram 的第三方 Telegram 桌面客户端。首个公
 
 ## Installing
 
-The [KurumiGram releases](https://github.com/kurumiZafkiel12/KurumiGram/releases) page provides the Windows x64 installer, `KurumiGram-<version>-setup.exe`. Signing in requires your own Telegram API ID and API hash. Use `--demo` to try it offline.
+The [KurumiGram releases](https://github.com/kurumiZafkiel12/KurumiGram/releases) page provides the Windows x64 installer, `KurumiGram-<version>-setup.exe`. Version 0.0.1 and ordinary source builds ask for your own Telegram API ID and API hash. Release builds configured with KurumiGram's Telegram credentials offer phone and QR sign-in directly. Choose **Settings → Language → 简体中文** to use the bundled Simplified Chinese settings. Use `--demo` to try it offline.
 
 ### Code signing policy
 

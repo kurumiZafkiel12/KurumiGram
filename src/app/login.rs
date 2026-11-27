@@ -40,7 +40,7 @@ impl App {
         glass::glass(ui.painter(), rect, Glass::panel(28.0).with_shadow());
         let logo = pos2(rect.center().x, rect.top() + 46.0);
         glass::avatar(ui.painter(), logo, 26.0, "", 4, Some(Icon::Lock), None);
-        ui.painter().text(pos2(rect.center().x, rect.top() + 88.0), Align2::CENTER_CENTER, l!("Glassgram заблоковано", "Glassgram is locked"), FontId::proportional(17.0), ink());
+        ui.painter().text(pos2(rect.center().x, rect.top() + 88.0), Align2::CENTER_CENTER, l!("KurumiGram заблоковано", "KurumiGram is locked"), FontId::proportional(17.0), ink());
         let field = Rect::from_min_size(pos2(rect.left() + 24.0, rect.top() + 112.0), vec2(rect.width() - 48.0, 40.0));
         let resp = glass::text_field(ui, field, &mut self.lock.input, l!("Локальний пароль", "Local passcode"), true);
         if !resp.has_focus() {
@@ -102,7 +102,7 @@ impl App {
         let logo = pos2(card.center().x, y + 34.0);
         glass::avatar(&p, logo, 34.0, "", 4, Some(Icon::Send), None);
         y += 84.0;
-        p.text(pos2(card.center().x, y), Align2::CENTER_TOP, "Glassgram", FontId::proportional(26.0), ink());
+        p.text(pos2(card.center().x, y), Align2::CENTER_TOP, crate::APP_NAME, FontId::proportional(26.0), ink());
         y += 36.0;
         let subtitle = match &step {
             Step::Creds if NO_KEY_SCREEN => l!("Немає з'єднання з Telegram", "No connection to Telegram").to_owned(),

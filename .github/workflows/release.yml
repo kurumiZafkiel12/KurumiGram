@@ -1,7 +1,7 @@
 # Release builds: Windows installer and Flatpak bundle with the Telegram API keys built in.
 # The keys come from the repository secrets TG_API_ID / TG_API_HASH (Settings → Secrets → Actions)
 # and only reach the build as GLASSGRAM_API_ID / GLASSGRAM_API_HASH (see build.rs).
-# Only a pushed tag or a manual run starts this, never a pull request, so forks can't read the secrets;
+# Only a manual run starts this, never a pull request, so forks can't read the secrets;
 # nothing that holds the keys is cached.
 #
 # Windows code signing (SignPath Foundation) runs once the SIGNPATH_API_TOKEN secret and the
@@ -12,6 +12,11 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      build_flatpak:
+        description: Also build a Linux Flatpak
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -30,6 +35,9 @@ jobs:
         shell: pwsh
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "The release tag must match Cargo.toml."
+          }
           "GLASSGRAM_VERSION=$v" >> $env:GITHUB_ENV
 
       - uses: dtolnay/rust-toolchain@stable
@@ -38,7 +46,12 @@ jobs:
         env:
           GLASSGRAM_API_ID: ${{ secrets.TG_API_ID }}
           GLASSGRAM_API_HASH: ${{ secrets.TG_API_HASH }}
-        run: cargo build --release --locked --features no-key-screen
+        shell: pwsh
+        run: |
+          if (-not $env:GLASSGRAM_API_ID -or -not $env:GLASSGRAM_API_HASH) {
+            throw "Configure TG_API_ID and TG_API_HASH in the repository's Actions secrets."
+          }
+          cargo build --release --locked --features no-key-screen
 
       # The exe is signed before packaging, so the installed program carries the signature too.
       - name: Upload unsigned exe
@@ -130,6 +143,7 @@ jobs:
           path: dist/*.exe
 
   flatpak:
+    if: inputs.build_flatpak
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
@@ -153,7 +167,7 @@ jobs:
 
   release:
     needs: [windows, flatpak]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: ${{ !cancelled() && needs.windows.result == 'success' && (needs.flatpak.result == 'success' || needs.flatpak.result == 'skipped') && startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     steps:
       # Only the finished files: the unsigned copies sent to SignPath are artifacts of this run too.
@@ -162,6 +176,7 @@ jobs:
           name: windows-installer
           path: out
       - uses: actions/download-artifact@v4
+        if: needs.flatpak.result == 'success'
         with:
           pattern: '*flatpak*'
           path: out
@@ -169,5 +184,6 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: out/*
           fail_on_unmatched_files: true

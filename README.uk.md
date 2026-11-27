@@ -32,7 +32,7 @@
 
 ## Встановлення
 
-Інсталятор Windows x64, `KurumiGram-<версія>-setup.exe`, доступний на сторінці [Releases KurumiGram](https://github.com/kurumiZafkiel12/KurumiGram/releases). Для входу потрібні власні ідентифікатор і хеш Telegram API. Режим `--demo` працює без підключення до Telegram.
+Інсталятор Windows x64, `KurumiGram-<версія>-setup.exe`, доступний на сторінці [Releases KurumiGram](https://github.com/kurumiZafkiel12/KurumiGram/releases). Версія 0.0.1 і звичайні збірки з коду потребують власних ідентифікатора та хешу Telegram API. Збірки з вбудованими ключами KurumiGram пропонують вхід за номером або QR-кодом одразу. Китайську мову можна вибрати в налаштуваннях мови. Режим `--demo` працює без підключення до Telegram.
 
 ### Політика підпису коду (Code signing policy)
 

@@ -107,7 +107,7 @@ impl SettingsTab {
             SettingsTab::Folders => l!("Папки", "Folders"),
             SettingsTab::Advanced => l!("Додатково", "Advanced"),
             SettingsTab::Devices => l!("Пристрої", "Devices"),
-            SettingsTab::Language => "Мова · Language",
+            SettingsTab::Language => l!("Мова", "Language"),
             SettingsTab::Stars => l!("Мої зірки", "My Stars"),
             SettingsTab::Business => l!("Telegram Business", "Telegram Business"),
         }
@@ -799,7 +799,7 @@ impl App {
             let s = &mut self.settings;
             let [new, again, current] = &mut self.pass_fields;
             if s.passcode.is_empty() {
-                ui.label(egui::RichText::new(l!("Блокує Glassgram на цьому комп'ютері. Сесію на диску не шифрує.", "Locks Glassgram on this computer. Does not encrypt the session on disk.")).color(ink_dim()).size(12.5));
+                ui.label(egui::RichText::new(l!("Блокує KurumiGram на цьому комп'ютері. Сесію на диску не шифрує.", "Locks KurumiGram on this computer. Does not encrypt the session on disk.")).color(ink_dim()).size(12.5));
                 for (field, hint) in [(&mut *new, l!("Новий пароль", "New passcode")), (&mut *again, l!("Повторіть пароль", "Repeat passcode"))] {
                     let r = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover()).0;
                     glass::text_field(ui, r, field, hint, true);
