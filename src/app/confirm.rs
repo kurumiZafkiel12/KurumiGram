@@ -4,6 +4,25 @@
 
 use super::*;
 
+/// Keep backdrop and content on their own layer so scroll areas below cannot take the wheel.
+pub(super) fn modal_layer(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug) -> Ui {
+    let screen = ui.max_rect();
+    let area = egui::Area::new(ui.scope_id().with(id))
+        .kind(egui::UiKind::Modal)
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .default_size(screen.size())
+        .constrain(false)
+        .fade_in(false);
+    ui.ctx().move_to_top(area.layer());
+    area.show(ui.ctx(), |ui| {
+        ui.set_min_size(screen.size());
+        let mut child = ui.new_child(UiBuilder::new().id_salt("modal-content").max_rect(screen));
+        child.set_clip_rect(screen);
+        child
+    }).inner
+}
+
 /// What waits for the user's answer.
 pub(super) enum Opening {
     Link(String),
@@ -13,6 +32,27 @@ pub(super) enum Opening {
 }
 
 impl App {
+    pub(super) fn logout_confirm_view(&mut self, ui: &mut Ui) {
+        if !self.confirm_logout {
+            return;
+        }
+        let answer = ask_box(
+            ui,
+            "logout-confirm",
+            l!("Вийти з акаунта?", "Log out of this account?"),
+            l!("Щоб знову відкрити цей акаунт у KurumiGram, потрібно буде увійти.", "You’ll need to sign in again to use this account in KurumiGram."),
+            None,
+            &[l!("Скасувати", "Cancel"), l!("Вийти", "Log out")],
+        );
+        if let Some(answer) = answer {
+            self.confirm_logout = false;
+            if answer == 1 {
+                self.close_web_apps();
+                self.send(Cmd::Logout);
+            }
+        }
+    }
+
     /// A file we received or downloaded: documents open, programs and scripts ask first.
     pub(super) fn open_received(&mut self, path: &std::path::Path) {
         if crate::platform::runnable(path) {
@@ -44,6 +84,8 @@ impl App {
             }
         };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "opening-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("opening-bg"), Sense::CLICK);
         let w = 400.0;
@@ -94,6 +136,8 @@ impl App {
 /// The last button is the main one; Esc answers with the first (the cancel one).
 pub(super) fn ask_box(ui: &mut Ui, id: &str, title: &str, body: &str, check: Option<(&str, &mut bool)>, buttons: &[&str]) -> Option<usize> {
     let screen = ui.max_rect();
+    let mut modal = super::confirm::modal_layer(ui, (id, "bg"));
+    let ui = &mut modal;
     ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
     ui.interact(screen, ui.scope_id().with((id, "bg")), Sense::CLICK);
     let w = 420.0;

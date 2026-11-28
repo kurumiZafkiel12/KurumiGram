@@ -518,7 +518,17 @@ impl App {
     fn notifications_page(&mut self, ui: &mut Ui) {
         egui::ScrollArea::vertical().id_salt("settings-notify").auto_shrink(false).show(ui, |ui| {
             section_title(ui, l!("Сповіщення на робочому столі", "Desktop notifications"));
-            ui.checkbox(&mut self.settings.notifications, l!("Системні сповіщення про нові повідомлення", "System notifications for new messages"));
+            ui.checkbox(&mut self.settings.notifications, l!("Сповіщення про нові повідомлення", "Notifications for new messages"));
+            #[cfg(windows)]
+            {
+                ui.checkbox(&mut self.settings.system_message_notifications, l!("Використовувати системні сповіщення Windows", "Use Windows system notifications"));
+                if self.demo && ui.button(l!("Переглянути сповіщення", "Preview notifications")).clicked() {
+                    let items: Vec<_> = self.chats.iter().take(3).map(|chat| (chat.id, chat.title.clone())).collect();
+                    for (peer, title) in items {
+                        self.message_alert(peer, &title, "Demo User", l!("Демонстраційне повідомлення KurumiGram", "KurumiGram preview message"));
+                    }
+                }
+            }
             hint(ui, l!("Те саме перемикає дзвіночок над списком чатів і меню в треї.", "The bell above the chat list and the tray menu toggle the same."));
             ui.checkbox(&mut self.settings.sound, l!("Звук", "Play sound"));
             hint(ui, l!("Чати без звуку сповіщень не показують; перемикач — у меню чату.", "Muted chats don't notify; the toggle is in the chat menu."));
@@ -538,7 +548,7 @@ impl App {
             let prefs = &mut self.message_archive.prefs;
             let mut changed = ui.checkbox(&mut prefs.keep_deleted, l!("Зберігати видалені повідомлення", "Keep deleted messages")).changed();
             changed |= ui.checkbox(&mut prefs.keep_edits, l!("Зберігати історію редагувань", "Keep edit history")).changed();
-            hint(ui, l!("Звичайний текст, який отримав цей клієнт, зберігається на цьому пристрої до 7 днів.", "Plain text received by this client is kept on this device for up to 7 days."));
+            hint(ui, l!("Звичайний текст, який бачив цей клієнт, зберігається на цьому пристрої до 7 днів.", "Plain text seen by this client is kept on this device for up to 7 days."));
             if ui.button(l!("Очистити локальну історію", "Clear local history")).clicked() {
                 self.clear_message_archive();
             }
@@ -547,8 +557,17 @@ impl App {
             let prefs = &mut self.message_archive.prefs;
             changed |= ui.checkbox(&mut prefs.hide_read, l!("Не надсилати автоматичні підтвердження прочитання", "Suppress automatic read receipts")).changed();
             changed |= ui.checkbox(&mut prefs.hide_typing, l!("Не надсилати індикатор набору", "Suppress typing indicator")).changed();
+            changed |= ui.checkbox(&mut prefs.hide_story_views, l!("Не позначати історії переглянутими", "Suppress story view receipts")).changed();
+            changed |= ui.checkbox(&mut prefs.hide_media_receipts, l!("Не позначати голосові та відеоповідомлення прослуханими", "Suppress voice and video message playback receipts")).changed();
+            ui.add_space(10.0);
+            section_title(ui, l!("Фільтри повідомлень", "Message filters"));
+            let filter_label = l!("Одна прихована фраза в кожному рядку", "One phrase to hide per line");
+            hint(ui, l!("Один шаблон на рядок. text: для тексту, sender: для відправника, chat: для назви чату, ! для винятку.", "One rule per line. Use text: for message text, sender: for sender, chat: for chat name, and ! for exceptions."));
+            changed |= ui.add(egui::TextEdit::multiline(&mut prefs.muted_message_terms).hint_text(filter_label).desired_rows(3).char_limit(4096).desired_width(f32::INFINITY)).changed();
+            changed |= ui.checkbox(&mut prefs.show_filtered_messages, l!("Показувати відфільтровані повідомлення", "Show filtered messages")).changed();
             if changed {
                 self.message_archive.save();
+                self.scroll.row_h.borrow_mut().clear();
             }
             if self.demo {
                 ui.horizontal(|ui| {
@@ -558,6 +577,36 @@ impl App {
             }
             ui.add_space(10.0);
             section_title(ui, l!("Тема", "Theme"));
+            ui.collapsing(l!("Відтінок скла", "Glass tint"), |ui| {
+                let [r, g, b] = self.settings.glass_tint.unwrap_or([110, 130, 220]);
+                let mut tint = Color32::from_rgb(r, g, b);
+                if egui::color_picker::color_picker_color32(ui, &mut tint, egui::color_picker::Alpha::Opaque) {
+                    self.settings.glass_tint = Some([tint.r(), tint.g(), tint.b()]);
+                }
+                if self.settings.glass_tint.is_some() && ui.button(l!("Скинути відтінок скла", "Reset glass tint")).clicked() {
+                    self.settings.glass_tint = None;
+                }
+            });
+            ui.checkbox(&mut self.settings.streamer_mode, l!("Режим трансляції", "Streamer mode"));
+            hint(ui, l!("Приховує сповіщення та виключає вікно з підтримуваного захоплення у Windows.", "Hides desktop notifications and excludes the window from supported capture on Windows."));
+            ui.horizontal(|ui| {
+                if ui.button(l!("Вибрати шрифт", "Choose font")).clicked()
+                    && let Some(path) = rfd::FileDialog::new().add_filter(l!("Шрифти", "Fonts"), &["ttf", "otf", "ttc"]).pick_file()
+                {
+                    if let Some(bytes) = crate::format::read_custom_font(&path) {
+                        self.settings.custom_font = path.to_string_lossy().into_owned();
+                        crate::format::install_fonts(ui.ctx(), Some(bytes));
+                        self.scroll.row_h.borrow_mut().clear();
+                    } else {
+                        self.toast = Some((l!("Не вдалося завантажити шрифт", "Could not load this font").into(), 0.0, true));
+                    }
+                }
+                if !self.settings.custom_font.is_empty() && ui.button(l!("Повернути типовий шрифт", "Restore default font")).clicked() {
+                    self.settings.custom_font.clear();
+                    crate::format::install_fonts(ui.ctx(), None);
+                    self.scroll.row_h.borrow_mut().clear();
+                }
+            });
             let themes = [(settings::Theme::System, l!("Як у системі", "System")), (settings::Theme::Dark, l!("Темна", "Dark")), (settings::Theme::Light, l!("Світла", "Light"))];
             choice(ui, "theme", &mut self.settings.theme, &themes, 122.0);
             ui.add_space(10.0);
@@ -692,6 +741,8 @@ impl App {
     /// Settings window. Changes are saved immediately.
     pub(super) fn settings_view(&mut self, ui: &mut Ui) {
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "settings-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("settings-bg"), Sense::CLICK);
         let rect = Rect::from_center_size(screen.center(), vec2(screen.width().min(460.0) - 20.0, (screen.height() - 60.0).min(640.0)));

@@ -55,10 +55,12 @@ Source: "..\..\dist\ffmpeg\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\ffmpeg\ffplay.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\ffmpeg\LICENSE.txt"; DestDir: "{app}"; DestName: "FFMPEG-LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\assets\CLDR-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\assets\ayu-emoji\SOURCE.md"; DestDir: "{app}"; DestName: "AYUGRAM-EMOJI-SOURCE.md"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\KurumiGram"; Filename: "{app}\glassgram.exe"
-Name: "{autodesktop}\KurumiGram"; Filename: "{app}\glassgram.exe"; Tasks: desktopicon
+Name: "{autoprograms}\KurumiGram"; Filename: "{app}\glassgram.exe"; AppUserModelID: "KurumiGram.Desktop"
+Name: "{autodesktop}\KurumiGram"; Filename: "{app}\glassgram.exe"; AppUserModelID: "KurumiGram.Desktop"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\glassgram.exe"; Description: "{cm:LaunchProgram,KurumiGram}"; Flags: nowait postinstall skipifsilent

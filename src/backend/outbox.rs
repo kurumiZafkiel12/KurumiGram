@@ -125,10 +125,11 @@ impl Worker {
         match sent {
             Ok(Ok(updates)) => {
                 // The answer has only the new id: fetch the message itself to show it like any other.
-                if let Some(id) = sent_id(&updates, key)
-                    && let Ok(Some(m)) = client.get_messages_by_id(r, &[id]).await.map(|l| l.into_iter().flatten().next())
-                {
-                    self.sent().emit_with(peer, &m, ReplyTo::local(&q.reply()), opts, Some((&plain, &ents)));
+                if let Some(id) = sent_id(&updates, key) {
+                    self.out.send(Ev::OutgoingAck { key, id });
+                    if let Ok(Some(m)) = client.get_messages_by_id(r, &[id]).await.map(|l| l.into_iter().flatten().next()) {
+                        self.sent().emit_with(peer, &m, ReplyTo::local(&q.reply()), opts, Some((&plain, &ents)));
+                    }
                 }
                 done(self);
             }
@@ -237,14 +238,14 @@ async fn queued_media(client: &Client, r: PeerRef, send_as: Option<tl::enums::In
             let attr = tl::types::DocumentAttributeAudio { voice: true, duration: duration.max(1.0).round() as i32, title: None, performer: None, waveform: Some(pack_waveform(waveform)) };
             let doc = reply::document(up(path).await?, "voice.ogg", Some("audio/ogg"), vec![attr.into()]);
             let (rid, cap, reply) = step(1);
-            emit(once(reply::send_raw(client, r, &cap, Some(doc), reply, opts, send_as.clone(), rid).await)?);
+            emit(once(reply::send_raw(client, r, &cap, Some(doc), reply, opts, send_as.clone(), rid, (rid == q.key).then_some(&sent.out)).await)?);
         }
         QueuedMedia::Round { path, duration } => {
             let side = crate::camera::SIDE as i32;
             let attr = tl::types::DocumentAttributeVideo { round_message: true, supports_streaming: true, nosound: false, duration: duration.max(1.0), w: side, h: side, preload_prefix_size: None, video_start_ts: None, video_codec: None };
             let doc = reply::document(up(path).await?, "round.mp4", Some("video/mp4"), vec![attr.into()]);
             let (rid, cap, reply) = step(1);
-            emit(once(reply::send_raw(client, r, &cap, Some(doc), reply, opts, send_as.clone(), rid).await)?);
+            emit(once(reply::send_raw(client, r, &cap, Some(doc), reply, opts, send_as.clone(), rid, (rid == q.key).then_some(&sent.out)).await)?);
         }
         QueuedMedia::Files { paths, as_file, spoiler, above: _, once: one_view } => {
             let (photos, docs): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.iter().partition(|p| !as_file && is_image(p));
@@ -261,9 +262,9 @@ async fn queued_media(client: &Client, r: PeerRef, send_as: Option<tl::enums::In
                 match ups.len() {
                     1 => {
                         let photo = ups.pop().map(|u| reply::photo(u, *spoiler)).map(|m| if *one_view { viewonce::view_once(m) } else { m });
-                        emit(once(reply::send_raw(client, r, &cap, photo, reply, opts, send_as.clone(), rid).await)?)
+                        emit(once(reply::send_raw(client, r, &cap, photo, reply, opts, send_as.clone(), rid, (rid == q.key).then_some(&sent.out)).await)?)
                     }
-                    _ => match reply::album_raw(client, r, ups, &cap, reply, opts, send_as.clone(), rid, *spoiler).await {
+                    _ => match reply::album_raw(client, r, ups, &cap, reply, opts, send_as.clone(), rid, *spoiler, (rid == q.key).then_some(&sent.out)).await {
                         Ok(msgs) => msgs.into_iter().for_each(|m| emit(Some(m))),
                         Err(e) if e.duplicate() => {}
                         Err(e) => return Err(e),
@@ -276,7 +277,7 @@ async fn queued_media(client: &Client, r: PeerRef, send_as: Option<tl::enums::In
                 let doc = if *spoiler { reply::video_spoiler(doc) } else { doc };
                 let doc = if *one_view { viewonce::view_once(doc) } else { doc };
                 let (rid, cap, reply) = step(1);
-                emit(once(reply::send_raw(client, r, &cap, Some(doc), reply, opts, send_as.clone(), rid).await)?);
+                emit(once(reply::send_raw(client, r, &cap, Some(doc), reply, opts, send_as.clone(), rid, (rid == q.key).then_some(&sent.out)).await)?);
             }
         }
     }

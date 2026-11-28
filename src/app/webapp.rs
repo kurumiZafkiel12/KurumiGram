@@ -267,6 +267,8 @@ impl App {
             }
         };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "web-ask-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("web-ask-bg"), Sense::CLICK);
         let w = 380.0;

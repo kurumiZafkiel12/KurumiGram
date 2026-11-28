@@ -494,6 +494,7 @@ impl App {
         let mut lifted = None;
         for (k, chat) in rows.iter().enumerate() {
             let tex = self.textures.get(&ImgKey::Avatar(chat.id));
+            let sender = chat.last_sender.as_ref().and_then(|s| s.peer).and_then(|id| self.textures.get(&ImgKey::Avatar(id)));
             let typing = self.typing.get(&chat.id).map(|(who, _)| who.as_str());
             let draft = (self.selected != Some(chat.id)).then_some(chat.draft.as_str()).filter(|d| !d.trim().is_empty());
             let selected = self.selected == Some(chat.id);
@@ -512,7 +513,7 @@ impl App {
                 let r = slot.translate(vec2(0.0, glide(ui, gid, rel) - rel));
                 let grip = ui.interact(r, gid.with("drag"), Sense::DRAG);
                 let mut row = ui.new_child(UiBuilder::new().max_rect(r).id_salt(("pin-row", chat.id)));
-                let resp = chat_row(&mut row, chat, selected, tex, typing, draft, &tags, density);
+                let resp = chat_row(&mut row, chat, selected, tex, sender, typing, draft, &tags, density);
                 if drag.is_none()
                     && let Some(p) = pulled(ui, &grip)
                 {
@@ -521,7 +522,7 @@ impl App {
                 }
                 resp
             } else {
-                chat_row(ui, chat, selected, tex, typing, draft, &tags, density)
+                chat_row(ui, chat, selected, tex, sender, typing, draft, &tags, density)
             };
             if resp.clicked() {
                 out.clicked = Some(chat.id);
@@ -545,7 +546,8 @@ impl App {
                 lift(ui, r, 20.0);
                 let mut row = ui.new_child(UiBuilder::new().max_rect(r).id_salt(("pin-row", chat.id)));
                 let tex = self.textures.get(&ImgKey::Avatar(chat.id));
-                chat_row(&mut row, chat, self.selected == Some(chat.id), tex, None, None, &self.chat_tags(chat), density);
+                let sender = chat.last_sender.as_ref().and_then(|s| s.peer).and_then(|id| self.textures.get(&ImgKey::Avatar(id)));
+                chat_row(&mut row, chat, self.selected == Some(chat.id), tex, sender, None, None, &self.chat_tags(chat), density);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
             if !grip.dragged() {
@@ -611,18 +613,21 @@ impl App {
             }
         }
         let btn = |i: f32| Rect::from_min_size(pos2(inner.right() - 36.0 - i * 44.0, inner.top() + 4.0), vec2(36.0, 36.0));
-        if glass::icon_button(ui, btn(0.0), "logout", Icon::Power, false, true).on_hover_text(l!("Вийти", "Log out")).clicked() {
-            self.close_web_apps();
-            self.send(Cmd::Logout);
+        let label = |r: egui::Response, name: &str| {
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+            r.on_hover_text(name)
+        };
+        if label(glass::icon_button(ui, btn(0.0), "logout", Icon::Power, false, true), l!("Вийти", "Log out")).clicked() {
+            self.confirm_logout = true;
         }
-        if glass::icon_button(ui, btn(1.0), "reload", Icon::Reload, false, true).on_hover_text(l!("Оновити", "Refresh")).clicked() {
+        if label(glass::icon_button(ui, btn(1.0), "reload", Icon::Reload, false, true), l!("Оновити", "Refresh")).clicked() {
             self.send(Cmd::ReloadDialogs);
         }
         let (bell, hint) = if self.settings.notifications { (Icon::Bell, l!("Вимкнути сповіщення", "Turn off notifications")) } else { (Icon::Muted, l!("Увімкнути сповіщення", "Turn on notifications")) };
-        if glass::icon_button(ui, btn(3.0), "settings", Icon::Gear, self.settings_open, true).on_hover_text(l!("Налаштування", "Settings")).clicked() {
+        if label(glass::icon_button(ui, btn(3.0), "settings", Icon::Gear, self.settings_open, true), l!("Налаштування", "Settings")).clicked() {
             self.open_settings();
         }
-        if glass::icon_button(ui, btn(2.0), "notify", bell, false, true).on_hover_text(hint).clicked() {
+        if label(glass::icon_button(ui, btn(2.0), "notify", bell, false, true), hint).clicked() {
             self.settings.notifications = !self.settings.notifications;
             self.settings.save();
             if let Some(t) = &self.tray {
@@ -702,7 +707,7 @@ impl App {
                     section_title(ui, l!("Публічні чати", "Public chats"));
                     for chat in public {
                         let tex = self.textures.get(&ImgKey::Avatar(chat.id));
-                        if chat_row(ui, chat, false, tex, None, None, &[], self.settings.density).clicked() {
+                        if chat_row(ui, chat, false, tex, None, None, None, &[], self.settings.density).clicked() {
                             found = Some(chat.clone());
                         }
                     }

@@ -50,6 +50,10 @@ pub(super) struct AccountActions {
 }
 
 impl AccountActions {
+    pub(super) fn country_codes(&self) -> &[CountryCode] {
+        &self.codes
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.stage.is_some()
     }
@@ -76,14 +80,23 @@ fn full_field(ui: &mut Ui, text: &mut String, hint: &str, secret: bool) -> egui:
 }
 
 impl App {
-    pub(super) fn open_change_phone(&mut self) {
-        self.account_actions.close();
-        self.account_actions.go(Stage::Warning);
-        let lang = self.settings.lang.code().to_owned();
-        if self.account_actions.codes.is_empty() || self.account_actions.codes_lang != lang {
+    pub(super) fn load_phone_countries(&mut self) {
+        let lang = match &self.settings.lang {
+            crate::i18n::Lang::System if sys_locale::get_locale().is_some_and(|locale| locale.to_lowercase().starts_with("zh")) => "zh-hans",
+            crate::i18n::Lang::File(code) if code == "zh" => "zh-hans",
+            crate::i18n::Lang::System => "en",
+            lang => lang.code(),
+        }.to_owned();
+        if self.account_actions.codes_lang != lang || self.account_actions.codes.is_empty() {
             self.account_actions.codes_lang = lang.clone();
             self.send(Cmd::LoadCountries(lang));
         }
+    }
+
+    pub(super) fn open_change_phone(&mut self) {
+        self.account_actions.close();
+        self.account_actions.go(Stage::Warning);
+        self.load_phone_countries();
     }
 
     pub(super) fn open_delete_account(&mut self) {
@@ -134,6 +147,8 @@ impl App {
     pub(super) fn account_actions_view(&mut self, ui: &mut Ui) {
         let Some(stage) = self.account_actions.stage.clone() else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "account-actions-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("account-actions-bg"), Sense::CLICK);
         let h: f32 = match &stage {

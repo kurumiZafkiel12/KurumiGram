@@ -184,7 +184,7 @@ impl App {
         let mut pick = None;
         for chat in chats {
             let tex = self.textures.get(&ImgKey::Avatar(chat.id));
-            if chat_row(ui, chat, false, tex, None, None, &[], self.settings.density).clicked() {
+            if chat_row(ui, chat, false, tex, None, None, None, &[], self.settings.density).clicked() {
                 pick = Some(Pick::Chat((*chat).clone()));
             }
         }

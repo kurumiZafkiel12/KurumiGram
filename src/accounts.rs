@@ -17,6 +17,7 @@ pub struct Account {
 pub struct Accounts {
     pub active: u32,
     pub list: Vec<Account>,
+    pub choose_on_start: bool,
 }
 
 fn file() -> PathBuf {
@@ -24,13 +25,19 @@ fn file() -> PathBuf {
 }
 
 impl Accounts {
+    pub fn needs_initial_choice(&self) -> bool {
+        self.choose_on_start || (file().is_file() && self.list.iter().all(|account| account.name.is_empty()))
+    }
+
     /// Format: `active=<id>`, then `<id>|<name>` lines.
     pub fn load() -> Self {
-        let mut a = Self { active: 0, list: Vec::new() };
+        let mut a = Self { active: 0, list: Vec::new(), choose_on_start: false };
         if let Ok(text) = std::fs::read_to_string(file()) {
             for line in text.lines() {
                 if let Some(v) = line.strip_prefix("active=") {
                     a.active = v.trim().parse().unwrap_or(0);
+                } else if line == "choose=1" {
+                    a.choose_on_start = true;
                 } else if let Some((id, name)) = line.split_once('|')
                     && let Ok(id) = id.trim().parse()
                 {
@@ -49,6 +56,9 @@ impl Accounts {
 
     pub fn save(&self) {
         let mut text = format!("active={}\n", self.active);
+        if self.choose_on_start {
+            text.push_str("choose=1\n");
+        }
         for x in &self.list {
             // The name stays on one line, without the separator.
             text.push_str(&format!("{}|{}\n", x.id, x.name.replace(['\n', '|'], " ")));
@@ -96,7 +106,7 @@ mod tests {
 
     #[test]
     fn add_and_remove_keep_one_active() {
-        let mut a = Accounts { active: 0, list: vec![Account { id: 0, name: "Я".into() }] };
+        let mut a = Accounts { active: 0, list: vec![Account { id: 0, name: "Я".into() }], choose_on_start: false };
         let id = a.add();
         assert_eq!(id, 1);
         a.active = id;

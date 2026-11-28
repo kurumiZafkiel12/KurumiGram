@@ -159,9 +159,18 @@ impl App {
         let mut chosen = None;
         let mut child = ui.new_child(UiBuilder::new().max_rect(tabs));
         child.set_clip_rect(tabs);
+        if child.rect_contains_pointer(tabs) {
+            child.input_mut(|input| {
+                if input.smooth_scroll_delta.x == 0.0 {
+                    input.smooth_scroll_delta.x = std::mem::take(&mut input.smooth_scroll_delta.y);
+                }
+            });
+        }
         let tab = self.stickers.tab;
         egui::ScrollArea::horizontal()
             .id_salt("sticker-tabs")
+            .max_width(tabs.width())
+            .scroll_source(egui::scroll_area::ScrollSource::ALL)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(&mut child, |ui| {
                 ui.horizontal(|ui| {
@@ -450,6 +459,8 @@ impl App {
     pub(super) fn sticker_set_box(&mut self, ui: &mut Ui) {
         let Some(slot) = &self.stickers.set_box else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "set-box-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         let bg = ui.interact(screen, ui.scope_id().with("set-box-bg"), Sense::CLICK);
         let rect = Rect::from_center_size(screen.center(), vec2(screen.width().min(440.0) - 20.0, (screen.height() - 60.0).min(560.0)));

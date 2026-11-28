@@ -9,11 +9,54 @@ const MAX_ENTRIES: usize = 300;
 const MAX_VERSIONS: usize = 8;
 
 #[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
 pub(super) struct Prefs {
     pub(super) keep_deleted: bool,
     pub(super) keep_edits: bool,
     pub(super) hide_read: bool,
     pub(super) hide_typing: bool,
+    pub(super) hide_story_views: bool,
+    pub(super) hide_media_receipts: bool,
+    pub(super) muted_message_terms: String,
+    pub(super) show_filtered_messages: bool,
+}
+
+impl Prefs {
+    pub(super) fn message_terms(&self) -> Vec<String> {
+        if self.show_filtered_messages {
+            return Vec::new();
+        }
+        self.muted_message_terms.lines().map(str::trim).filter(|term| !term.is_empty()).take(100).map(str::to_lowercase).collect()
+    }
+}
+
+pub(super) fn matches_message_terms(message: &Msg, chat: &str, terms: &[String]) -> bool {
+    if message.out || terms.is_empty() {
+        return false;
+    }
+    let text = message.text.to_lowercase();
+    let sender = message.sender.to_lowercase();
+    let chat = chat.to_lowercase();
+    let mut hidden = false;
+    for rule in terms {
+        let rule = rule.as_str();
+        let exception = rule.starts_with('!');
+        let rule = rule.strip_prefix('!').unwrap_or(rule).trim();
+        let (value, pattern) = if let Some(pattern) = rule.strip_prefix("sender:") {
+            (&sender, pattern)
+        } else if let Some(pattern) = rule.strip_prefix("chat:") {
+            (&chat, pattern)
+        } else {
+            (&text, rule.strip_prefix("text:").unwrap_or(rule))
+        };
+        if !pattern.trim().is_empty() && value.contains(pattern.trim()) {
+            if exception {
+                return false;
+            }
+            hidden = true;
+        }
+    }
+    hidden
 }
 
 #[derive(Deserialize, Serialize)]
@@ -32,7 +75,7 @@ pub(super) struct MessageArchive {
     path: Option<PathBuf>,
     #[serde(skip)]
     next_cleanup: i64,
-    #[serde(skip)]
+    #[serde(default)]
     recent: std::collections::VecDeque<Msg>,
 }
 
@@ -52,10 +95,9 @@ pub(super) fn deletion_matches(target: Option<PeerId>, peer: PeerId) -> bool {
 fn eligible(m: &Msg) -> bool {
     m.archivable
         && m.id > 0
-        && !m.out
-        && !m.text.is_empty()
-        && !m.photo
-        && m.media.is_none()
+        && (!m.text.is_empty() || m.photo || m.media.is_some())
+        && m.ttl.is_none()
+        && !m.noforwards
         && m.sticker.is_none()
         && m.file.is_none()
         && m.contact.is_none()
@@ -64,7 +106,82 @@ fn eligible(m: &Msg) -> bool {
         && !m.rich
 }
 
+fn snapshot(m: &Msg) -> Msg {
+    let mut copy = Msg::placeholder(m.peer);
+    copy.id = m.id;
+    copy.text.clone_from(&m.text);
+    copy.sender.clone_from(&m.sender);
+    copy.sender_peer = m.sender_peer;
+    copy.out = m.out;
+    copy.reply_to = m.reply_to;
+    copy.time.clone_from(&m.time);
+    copy.day.clone_from(&m.day);
+    copy.ts = m.ts;
+    copy.topic = m.topic;
+    copy.photo = m.photo;
+    copy.media.clone_from(&m.media);
+    copy.spoiler = m.spoiler;
+    copy.invert_media = m.invert_media;
+    copy.archivable = true;
+    copy
+}
+
 impl MessageArchive {
+    fn media_dir(&self) -> Option<PathBuf> {
+        Some(self.path.as_ref()?.parent()?.join("archived-media"))
+    }
+
+    fn media_stem(m: &Msg) -> String {
+        format!("{}_{}", m.peer.bot_api_dialog_id_unchecked(), m.id)
+    }
+
+    fn forget_media(&self, m: &Msg) {
+        let Some(dir) = self.media_dir() else { return };
+        let stem = Self::media_stem(m);
+        for suffix in ["jpg", "mp4", "m4a", "mp3", "ogg", "webm", "gif"] {
+            let _ = fs::remove_file(dir.join(format!("{stem}.{suffix}")));
+        }
+    }
+
+    fn keep_media(&self, m: &Msg) {
+        let Some(dir) = self.media_dir().filter(|_| m.photo || m.media.is_some()) else { return };
+        if fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        backend::make_private(&dir);
+        let used: u64 = fs::read_dir(&dir).ok().into_iter().flatten()
+            .filter_map(|entry| entry.ok()?.metadata().ok())
+            .map(|meta| meta.len()).sum();
+        let mut remaining = (128 * 1024 * 1024_u64).saturating_sub(used);
+        let root = backend::data_dir();
+        let stem = Self::media_stem(m);
+        let photo = ["f", "p", "v"].into_iter().map(|prefix| root.join("cache").join(format!("{prefix}{stem}.jpg")))
+            .find(|path| path.is_file());
+        let candidates = ["mp4", "m4a", "mp3", "ogg", "webm", "gif"].into_iter()
+            .map(|ext| root.join("media").join(format!("{stem}.{ext}")));
+        for source in photo.into_iter().chain(candidates) {
+            let Ok(meta) = source.metadata() else { continue };
+            if !meta.is_file() || meta.len() > remaining.min(20 * 1024 * 1024) {
+                continue;
+            }
+            let Some(ext) = source.extension().and_then(|ext| ext.to_str()) else { continue };
+            let dest = dir.join(format!("{stem}.{ext}"));
+            if fs::copy(source, &dest).is_ok() {
+                remaining -= meta.len();
+                backend::make_private(&dest);
+            }
+        }
+    }
+
+    pub(super) fn local_media(&self, m: &Msg) -> (Option<PathBuf>, Option<PathBuf>) {
+        let Some(dir) = self.media_dir().filter(|_| m.local_deleted) else { return (None, None) };
+        let stem = Self::media_stem(m);
+        let file = |ext| dir.join(format!("{stem}.{ext}"));
+        let photo = file("jpg");
+        let media = ["mp4", "m4a", "mp3", "ogg", "webm", "gif"].into_iter().map(file).find(|path| path.is_file());
+        (photo.is_file().then_some(photo), media)
+    }
+
     pub(super) fn load(account: u32) -> Self {
         let path = accounts::session_path(account).with_file_name("message-archive.json");
         let mut archive = fs::read(&path)
@@ -79,10 +196,14 @@ impl MessageArchive {
     }
 
     pub(super) fn prune(&mut self) -> bool {
-        let before = self.entries.len();
+        let before = (self.entries.len(), self.recent.len());
         let cutoff = now() - RETENTION;
+        for entry in self.entries.iter().filter(|entry| entry.updated < cutoff && entry.deleted) {
+            self.forget_media(&entry.message);
+        }
         self.entries.retain(|entry| entry.updated >= cutoff);
-        before != self.entries.len()
+        self.recent.retain(|message| message.ts >= cutoff);
+        before != (self.entries.len(), self.recent.len())
     }
 
     pub(super) fn save(&self) {
@@ -104,21 +225,24 @@ impl MessageArchive {
     }
 
     pub(super) fn clear(&mut self) {
+        for entry in &self.entries { self.forget_media(&entry.message); }
         self.entries.clear();
         self.recent.clear();
         self.save();
     }
 
     pub(super) fn clear_peer(&mut self, peer: PeerId) {
-        let before = self.entries.len();
+        for entry in self.entries.iter().filter(|entry| entry.message.peer == peer) { self.forget_media(&entry.message); }
+        let before = (self.entries.len(), self.recent.len());
         self.entries.retain(|entry| entry.message.peer != peer);
         self.recent.retain(|m| m.peer != peer);
-        if self.entries.len() != before {
+        if (self.entries.len(), self.recent.len()) != before {
             self.save();
         }
     }
 
     pub(super) fn forget(&mut self) {
+        for entry in &self.entries { self.forget_media(&entry.message); }
         self.prefs = Prefs::default();
         self.entries.clear();
         self.recent.clear();
@@ -140,18 +264,11 @@ impl MessageArchive {
             self.entries.push(entry);
         } else {
             if self.entries.len() >= MAX_ENTRIES {
-                self.entries.remove(0);
+                let expired = self.entries.remove(0);
+                self.forget_media(&expired.message);
             }
-            let mut message = Msg::placeholder(m.peer);
-            message.id = m.id;
-            message.text.clone_from(&m.text);
-            message.sender.clone_from(&m.sender);
-            message.time.clone_from(&m.time);
-            message.day.clone_from(&m.day);
-            message.ts = m.ts;
-            message.topic = m.topic;
             self.entries.push(Entry {
-                message,
+                message: snapshot(m),
                 deleted: false,
                 versions: Vec::new(),
                 updated: now(),
@@ -170,7 +287,6 @@ impl MessageArchive {
             }
             entry.versions.push(before.text.clone());
             entry.message.text.clone_from(&after.text);
-            self.save();
         }
     }
 
@@ -181,11 +297,27 @@ impl MessageArchive {
             if self.recent.len() >= MAX_ENTRIES {
                 self.recent.pop_front();
             }
-            self.recent.push_back(m.clone());
+            self.recent.push_back(snapshot(m));
+        }
+    }
+
+    pub(super) fn observe_page(&mut self, msgs: &[Msg]) {
+        if self.prefs.keep_deleted || self.prefs.keep_edits {
+            for m in msgs.iter().rev().take(MAX_ENTRIES).rev() {
+                self.track_edit(m, None);
+            }
+            self.save();
         }
     }
 
     pub(super) fn edit_live(&mut self, m: &Msg, old: Option<&Msg>) {
+        self.track_edit(m, old);
+        if self.prefs.keep_deleted || self.prefs.keep_edits {
+            self.save();
+        }
+    }
+
+    fn track_edit(&mut self, m: &Msg, old: Option<&Msg>) {
         let old = old.cloned().or_else(|| {
             self.recent
                 .iter()
@@ -226,6 +358,7 @@ impl MessageArchive {
         if !self.prefs.keep_deleted || !eligible(m) {
             return false;
         }
+        self.keep_media(m);
         let entry = self.entry(m);
         entry.deleted = true;
         entry.message.local_deleted = true;
@@ -297,8 +430,41 @@ mod tests {
         let mut m = Msg::placeholder(PeerId::from_bot_api_dialog_id(100).expect("valid peer"));
         m.id = 9;
         m.archivable = true;
+        m.ts = now();
         m.text = "before".into();
         m
+    }
+
+    #[test]
+    fn saved_snapshot_recovers_a_later_edit_and_deletion() {
+        let mut archive = MessageArchive::default();
+        archive.prefs.keep_deleted = true;
+        archive.prefs.keep_edits = true;
+        let mut original = message();
+        original.out = true;
+        archive.observe_page(&[original.clone()]);
+        let mut reopened: MessageArchive = serde_json::from_slice(&serde_json::to_vec(&archive).unwrap()).unwrap();
+        let mut edited = original.clone();
+        edited.text = "after".into();
+        reopened.edit_live(&edited, None);
+        reopened.delete_live(Some(edited.peer), &[edited.id], &[]);
+        assert_eq!(reopened.versions(&edited), &["before".to_owned()]);
+        let mut page = Vec::new();
+        reopened.restore_page(edited.peer, None, &mut page, false);
+        assert!(page[0].out && page[0].local_deleted);
+        assert_eq!(page[0].text, "after");
+    }
+
+    #[test]
+    fn phrase_filter_is_case_insensitive_and_can_be_revealed() {
+        let mut prefs = Prefs { muted_message_terms: " \nBefORE\n".into(), ..Prefs::default() };
+        assert!(matches_message_terms(&message(), "", &prefs.message_terms()));
+        prefs.muted_message_terms = "chat:group\n!text:before".into();
+        assert!(!matches_message_terms(&message(), "Group", &prefs.message_terms()));
+        prefs.muted_message_terms = "chat:group".into();
+        assert!(matches_message_terms(&message(), "Group", &prefs.message_terms()));
+        prefs.show_filtered_messages = true;
+        assert!(!matches_message_terms(&message(), "Group", &prefs.message_terms()));
     }
 
     #[test]
@@ -322,6 +488,23 @@ mod tests {
     }
 
     #[test]
+    fn photo_metadata_is_retained_for_an_ordinary_deletion_only() {
+        let mut archive = MessageArchive::default();
+        archive.prefs.keep_deleted = true;
+        let mut media = message();
+        media.text.clear();
+        media.photo = true;
+        media.noforwards = true;
+        assert!(!archive.record_delete(&mut media));
+        media.noforwards = false;
+        media.ttl = Some(30);
+        assert!(!archive.record_delete(&mut media));
+        media.ttl = None;
+        assert!(archive.record_delete(&mut media));
+        assert!(media.photo && media.local_deleted);
+    }
+
+    #[test]
     fn excludes_messages_without_server_archive_eligibility() {
         let mut archive = MessageArchive::default();
         archive.prefs.keep_deleted = true;
@@ -339,6 +522,13 @@ mod tests {
         archive.delete_live(None, &[m.id], &[]);
         assert!(archive.deleted(&m));
         assert!(archive.recent.is_empty());
+    }
+
+    #[test]
+    fn older_ghost_preferences_keep_their_values() {
+        let prefs: Prefs = serde_json::from_str(r#"{"hide_read":true,"hide_typing":true}"#).unwrap();
+        assert!(prefs.hide_read && prefs.hide_typing);
+        assert!(!prefs.hide_story_views && !prefs.hide_media_receipts);
     }
 
     #[test]

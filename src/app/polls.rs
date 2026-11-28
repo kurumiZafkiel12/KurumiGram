@@ -94,6 +94,8 @@ impl PollForm {
 /// Dimmed backdrop and a centred glass panel; returns the panel's inner rect.
 pub(super) fn modal(ui: &mut Ui, id: &str, w: f32, h: f32) -> Rect {
     let screen = ui.max_rect();
+    let mut modal = super::confirm::modal_layer(ui, (id, "bg"));
+    let ui = &mut modal;
     ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
     ui.interact(screen, ui.scope_id().with((id, "bg")), Sense::CLICK);
     let rect = Rect::from_center_size(screen.center(), vec2(screen.width().min(w) - 20.0, (screen.height() - 60.0).min(h)));

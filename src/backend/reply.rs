@@ -126,12 +126,12 @@ pub(super) async fn forward_as(client: &Client, from: PeerRef, to: PeerRef, ids:
 
 /// One message grammers can't send (see `raw_reply`): text (markup) and maybe media.
 pub(super) async fn send_one(client: &Client, r: PeerRef, markup: &str, media: Option<tl::enums::InputMedia>, reply: Option<tl::enums::InputReplyTo>, opts: SendOpts, send_as: Option<tl::enums::InputPeer>) -> Result<Option<Message>, String> {
-    send_raw(client, r, markup, media, reply, opts, send_as, random_id()).await.map_err(|e| e.to_string())
+    send_raw(client, r, markup, media, reply, opts, send_as, random_id(), None).await.map_err(|e| e.to_string())
 }
 
 /// One message as our own request, with the `random_id` given (the send queue reuses its key).
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn send_raw(client: &Client, r: PeerRef, markup: &str, media: Option<tl::enums::InputMedia>, reply: Option<tl::enums::InputReplyTo>, opts: SendOpts, send_as: Option<tl::enums::InputPeer>, rid: i64) -> Result<Option<Message>, SendError> {
+pub(super) async fn send_raw(client: &Client, r: PeerRef, markup: &str, media: Option<tl::enums::InputMedia>, reply: Option<tl::enums::InputReplyTo>, opts: SendOpts, send_as: Option<tl::enums::InputPeer>, rid: i64, ack: Option<&Emitter>) -> Result<Option<Message>, SendError> {
     let (message, ents) = format::parse(markup);
     let entities = (!ents.is_empty()).then_some(ents);
     let schedule_date = opts.schedule.map(|t| t as i32);
@@ -192,12 +192,13 @@ pub(super) async fn send_raw(client: &Client, r: PeerRef, markup: &str, media: O
                 .await
         }
     }?;
+    emit_ack(ack, &updates, rid);
     Ok(created(client, r, &updates, &[rid], opts).await?.into_iter().next())
 }
 
 /// An album as our own request; photo `i` gets the `random_id` `rid + i`.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn album_raw(client: &Client, r: PeerRef, ups: Vec<Uploaded>, caption: &str, reply: Option<tl::enums::InputReplyTo>, opts: SendOpts, send_as: Option<tl::enums::InputPeer>, rid: i64, spoiler: bool) -> Result<Vec<Message>, SendError> {
+pub(super) async fn album_raw(client: &Client, r: PeerRef, ups: Vec<Uploaded>, caption: &str, reply: Option<tl::enums::InputReplyTo>, opts: SendOpts, send_as: Option<tl::enums::InputPeer>, rid: i64, spoiler: bool, ack: Option<&Emitter>) -> Result<Vec<Message>, SendError> {
     let mut multi_media = Vec::new();
     let mut rids = Vec::new();
     for (i, up) in ups.into_iter().enumerate() {
@@ -237,7 +238,14 @@ pub(super) async fn album_raw(client: &Client, r: PeerRef, ups: Vec<Uploaded>, c
             allow_paid_stars: None,
         })
         .await?;
+    emit_ack(ack, &updates, rid);
     created(client, r, &updates, &rids, opts).await
+}
+
+fn emit_ack(out: Option<&Emitter>, updates: &tl::enums::Updates, key: i64) {
+    if let Some(out) = out && let Some(id) = super::outbox::sent_id(updates, key) {
+        out.send(Ev::OutgoingAck { key, id });
+    }
 }
 
 pub(super) fn photo(up: Uploaded, spoiler: bool) -> tl::enums::InputMedia {

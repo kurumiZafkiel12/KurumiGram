@@ -25,7 +25,7 @@ KurumiGram 是基于 Glassgram 的第三方 Telegram 桌面客户端。首个公
 - **Messages**: forwarding, multi-select, silent and scheduled sending, bot buttons and games (the game card or its "Play" button opens the game in the browser), giveaway cards (a click says whether you take part or won), pasting from the clipboard, file progress
 - **Notifications**: system ones on Linux, Windows and macOS with "Reply" and "Mark as read" buttons (Linux, Windows), sounds with the account's ringtones and a chat's own sound, a counter in the window title, a tray icon
 - **Languages**: Ukrainian and English built into the code (always offline), every language Telegram Desktop offers (Settings → Language lists them with native names, "beta" and how much is translated; a click downloads the pack, caches it and switches at once, no restart), plus localisation files (`locales/*.json`, see below)
-- **Accounts**: several accounts, switched in the menu under the name in the header (`src/accounts.rs`)
+- **Accounts**: switch accounts through the menu under the name. The sidebar power button asks for confirmation before signing out (`src/accounts.rs`).
 - **Settings** (⚙): language, theme (dark, light, system), interface scale, notifications, autoplay, SOCKS5 and MTProto proxies (several, switched on the fly, with ping), privacy, active sessions, local passcode; stored in `~/.local/share/glassgram/settings`
 - **Settings layout** as in Telegram Desktop: My Account (name, bio, username with availability check and its QR code, profile photo, name and profile colour with a live preview, emoji status) · My Stories (stories saved to the profile, albums and the archive) · Notifications · Privacy and Security · Chat Settings · Folders · Advanced · Devices · Language · My Stars (balance and history with All / Incoming / Outgoing tabs; a click on a transaction shows its details) · Telegram Business (location, opening hours, quick replies, greeting and away messages, chatbots, links to chat; a promo without Premium)
 - **Send queue**: text messages, files, voice and round video messages show up at once (clock), are retried while offline and survive a restart; failed ones get a red mark with Retry / Delete
@@ -46,7 +46,7 @@ your account, and opens bot mini apps and links only when you do.
 
 ## Running from source
 
-KurumiGram uses its own `glassgram-dev` data directory. In **Settings → Chat Settings**, each account can enable local retention of deleted text and previous text revisions, or suppress automatic read receipts and typing indicators. Retention applies to ordinary incoming text available in loaded history or received recently while this client is running. Entries expire after seven days and can be cleared from the same settings page. The local archive is stored as readable JSON under the account's data folder. Explicitly marking a chat as read remains available. In `--demo`, the same page can simulate a deletion or edit without connecting to Telegram.
+KurumiGram uses its own `glassgram-dev` data directory. In **Settings → Chat Settings**, each account can enable local retention of deleted text and previous text revisions, or suppress automatic read receipts and typing indicators. The archive covers ordinary sent and received text observed by the client, including snapshots saved across restarts. Chat Settings also offers case-insensitive phrase filters, a local font picker, and streamer mode that suppresses desktop message notifications and excludes the main window from supported Windows capture. Entries expire after seven days and can be cleared from the same settings page. The local archive is stored as readable JSON under the account's data folder. Explicitly marking a chat as read remains available. In `--demo`, the same page can simulate a deletion or edit without connecting to Telegram.
 
 ```sh
 cargo run --release -- --demo   # demo with made-up chats (in English), no network
@@ -74,6 +74,10 @@ On Linux the microphone is taken from PipeWire (`pw-record`) when it runs, other
 Glassgram to the tray; quit from the tray icon's menu.
 
 Windows and macOS builds compile but haven't been tried on real machines yet.
+
+Chat Settings includes a live glass tint picker and a reset to the theme default.
+
+On Windows, KurumiGram shows a separate stack of up to three message cards with chat avatars, individual dismiss buttons, and Hide all. Settings → Notifications switches to native Windows notifications. The demo can preview the stack.
 
 ## Translations
 

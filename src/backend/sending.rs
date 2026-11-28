@@ -83,14 +83,20 @@ impl Worker {
                 }
                 Ok(())
             }
-            Cmd::React { peer, id, emoji } => {
+            Cmd::React { peer, id, reaction } => {
                 let client = self.client()?;
                 let r = self.peer_ref(peer)?;
-                let reaction = match emoji {
-                    Some(e) => InputReactions::emoticon(e),
+                let input = match &reaction {
+                    Some(ReactionChoice::Standard(e)) => InputReactions::emoticon(e.clone()).add_to_recent(),
+                    Some(ReactionChoice::Custom { id, .. }) => InputReactions::custom_emoji(*id).add_to_recent(),
                     None => InputReactions::remove(),
                 };
-                client.send_reactions(r, id, reaction).await.map_err(|e| lf!("Реакція: {e}", "Reaction: {e}"))
+                client.send_reactions(r, id, input).await.map_err(|e| lf!("Реакція: {e}", "Reaction: {e}"))?;
+                if let Some(reaction) = reaction {
+                    self.out.send(Ev::ReactionUsed(reaction));
+                }
+                self.load_recent_reactions();
+                Ok(())
             }
             Cmd::Vote { peer, id, options } => {
                 let client = self.client()?;

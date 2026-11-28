@@ -6,7 +6,7 @@ use crate::backend::{Cmd, CountryCode, Ev, phone_digits};
 use crate::i18n::{l, lf};
 
 fn countries() -> Vec<CountryCode> {
-    let c = |code: &str, prefix: &str, iso2: &str, name: &str| CountryCode { digits: format!("{code}{prefix}"), code: code.into(), iso2: iso2.into(), name: name.into() };
+    let c = |code: &str, prefix: &str, iso2: &str, name: &str| CountryCode { digits: format!("{code}{prefix}"), code: code.into(), iso2: iso2.into(), name: name.into(), default_name: name.into() };
     vec![
         c("380", "", "UA", "Ukraine"),
         c("48", "", "PL", "Poland"),

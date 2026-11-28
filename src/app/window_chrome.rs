@@ -4,6 +4,17 @@ use super::*;
 use crate::platform::window_chrome::{self, CHROME_HEIGHT, CONTROL_WIDTH, RESIZE_EDGE};
 use egui::{Role, Stroke, StrokeKind, UiBuilder, ViewportCommand, WidgetInfo};
 
+pub(super) fn protect_capture(frame: &eframe::Frame, enabled: bool) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
+    if let Ok(handle) = frame.window_handle() && let RawWindowHandle::Win32(window) = handle.as_raw() {
+        let hwnd = window.hwnd.get() as _;
+        let desired = if enabled { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        return unsafe { SetWindowDisplayAffinity(hwnd, desired) != 0 };
+    }
+    false
+}
+
 pub(super) fn content_ui(ui: &mut Ui, frame: &eframe::Frame) -> Ui {
     window_chrome::attach(frame, ui.ctx().pixels_per_point());
     let window = ui.max_rect();

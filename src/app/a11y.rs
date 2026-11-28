@@ -76,7 +76,7 @@ fn follow(resp: &Response) {
 pub(super) fn describe_chat(resp: &Response, chat: &ChatInfo, selected: bool) {
     follow(resp);
     resp.widget_info(|| {
-        let mut label = chat.title.clone();
+        let mut label = chat.display_title().to_owned();
         if chat.unread > 0 {
             let n = chat.unread;
             label += ", ";
@@ -87,6 +87,7 @@ pub(super) fn describe_chat(resp: &Response, chat: &ChatInfo, selected: bool) {
         }
         if !chat.last_text.is_empty() {
             let text = chat.last_text.replace('\n', " ");
+            let text = if let Some(sender) = &chat.last_sender { format!("{}: {text}", sender.name) } else { text };
             label += ". ";
             label += &lf!("Останнє: {text}", "Last message: {text}");
         }

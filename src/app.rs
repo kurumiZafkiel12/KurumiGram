@@ -165,6 +165,7 @@ const STICKER_PT: f32 = 160.0;
 
 #[derive(Clone, PartialEq)]
 enum Step {
+    Accounts,
     Creds,
     Connecting,
     Phone,
@@ -208,6 +209,10 @@ enum Action {
     View(i32),
     /// Add or remove a reaction.
     React(i32, String),
+    ReactCustom(i32, i64, String),
+    SenderProfile(i32),
+    OwnProfile,
+    SavedProfile(PeerId),
     Vote(i32, Vec<Vec<u8>>),
     /// Actions on the whole album.
     ForwardMany(Vec<i32>),
@@ -551,6 +556,8 @@ pub struct App {
     multi_vote: HashMap<(PeerId, i32), Vec<Vec<u8>>>,
     settings: Settings,
     settings_open: bool,
+    #[cfg(target_os = "windows")]
+    capture_protection: bool,
     title_unread: usize,
     /// Files from the system dialog: (chat, files, uncompressed).
     picked_tx: mpsc::Sender<(PeerId, Vec<PathBuf>, bool)>,
@@ -598,6 +605,7 @@ pub struct App {
     two_step: password::TwoStep,
     /// A second press confirms "Terminate all other sessions".
     confirm_terminate: bool,
+    confirm_logout: bool,
     /// Local passcode fields: new, repeat, current (for disabling).
     pass_fields: [String; 3],
     /// Local passcode lock: whether locked, the typed passcode, the last error, the last input.
@@ -741,10 +749,11 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, demo_mode: bool) -> Self {
-        setup_style(&cc.egui_ctx);
+        let settings = Settings::load();
+        format::install_fonts(&cc.egui_ctx, format::read_custom_font(std::path::Path::new(&settings.custom_font)));
+        apply_theme(&cc.egui_ctx, false);
         glass::set_gpu(crate::blur::install(cc));
         let (tray_tx, tray_rx) = mpsc::channel();
-        let settings = Settings::load();
         crate::i18n::set(&settings.lang);
         cc.egui_ctx.set_zoom_factor(settings.scale);
         let tray = tray::spawn(tray_tx, cc.egui_ctx.clone(), settings.notifications);
@@ -752,7 +761,7 @@ impl App {
         if demo_mode {
             app.demo = true;
             let (me, chats, history) = demo::data();
-            app.accounts = Accounts { active: 0, list: vec![accounts::Account { id: 0, name: me.clone() }, accounts::Account { id: 1, name: "Робочий акаунт".into() }] };
+            app.accounts = Accounts { active: 0, list: vec![accounts::Account { id: 0, name: me.clone() }, accounts::Account { id: 1, name: "Робочий акаунт".into() }], choose_on_start: false };
             // The second account "in the background" has unread messages: the dot and the badge.
             app.background.push(accounts_ui::Background::demo(1, 3));
             app.me = me;
@@ -774,8 +783,12 @@ impl App {
             app.screen = Screen::Main;
             return app;
         }
-        app.start_backend();
-        app.start_background();
+        if app.accounts.needs_initial_choice() {
+            app.screen = Screen::Login(Step::Accounts);
+        } else {
+            app.start_backend();
+            app.start_background();
+        }
         app
     }
 
@@ -783,6 +796,7 @@ impl App {
     fn start_backend(&mut self) {
         self.message_archive = message_archive::MessageArchive::load(self.accounts.active);
         let session = accounts::session_path(self.accounts.active);
+        self.custom_emoji.load_usage(&session);
         self.backend = Some(backend::spawn(self.ctx.clone(), session));
         self.send_autodl();
         if let Some((id, hash)) = backend::saved_credentials() {
@@ -862,6 +876,8 @@ impl App {
             settings: settings.clone(),
             accounts: Accounts::load(),
             settings_open: false,
+            #[cfg(target_os = "windows")]
+            capture_protection: false,
             title_unread: 0,
             picked_tx,
             picked_rx,
@@ -906,6 +922,7 @@ impl App {
             privacy: privacy::PrivacyPage::default(),
             two_step: password::TwoStep::default(),
             confirm_terminate: false,
+            confirm_logout: false,
             pass_fields: Default::default(),
             lock: login::Lock {
                 on: !settings.passcode.is_empty(),
@@ -1082,7 +1099,9 @@ impl App {
             }
             Ev::History { peer, mut msgs, older } => {
                 if !self.chats.iter().any(|chat| chat.id == peer && chat.noforwards) {
+                    self.message_archive.observe_page(&msgs);
                     self.message_archive.restore_page(peer, None, &mut msgs, older);
+                    self.restore_archived_media(&msgs);
                 }
                 if older {
                     self.loading_older = false;
@@ -1114,17 +1133,20 @@ impl App {
                 if self.selected.is_some_and(|selected| message_archive::deletion_matches(peer, selected)) {
                     self.picked.retain(|id| !ids.contains(id));
                 }
+                let mut retained = Vec::new();
                 for (p, list) in self.history.iter_mut() {
                     if !message_archive::deletion_matches(peer, *p) {
                         continue;
                     }
                     let protected = self.chats.iter().any(|chat| chat.id == *p && chat.noforwards);
                     list.retain_mut(|m| !ids.contains(&m.id) || (!protected && self.message_archive.record_delete(m)));
+                    retained.extend(list.iter().filter(|m| m.local_deleted && ids.contains(&m.id)).cloned());
                 }
                 self.message_archive.delete_live(peer, &ids, &self.chats);
                 if self.message_archive.prefs.keep_deleted {
                     self.message_archive.save();
                 }
+                self.restore_archived_media(&retained);
             }
             Ev::Image { key, image } => {
                 self.on_spoiler_image(key, &image);
@@ -1135,11 +1157,25 @@ impl App {
                 self.textures.insert(key, tex);
             }
             Ev::CustomEmojiFile { id, path } => self.custom_emoji.on_file(id, path),
+            Ev::AvatarFile { peer, path } => { self.alerts.avatars.insert(peer, path); }
+            Ev::ReactionArtwork { artwork, expanded } => self.custom_emoji.on_reaction_artwork(artwork, expanded),
+            Ev::ReactionTabs { recent } => self.custom_emoji.set_recent(recent),
+            Ev::ReactionUsed(reaction) => self.custom_emoji.record_usage(reaction),
+            Ev::ReactionPacks(packs) => self.custom_emoji.set_packs(packs),
+            Ev::ReactionPackLoaded { id, items } => self.custom_emoji.set_pack_items(id, items),
+            Ev::SenderProfile { from, profile } => {
+                if self.selected == Some(from) {
+                    self.open_sender_info(from, profile);
+                }
+            }
             ev @ (Ev::Effects(_) | Ev::EffectFile { .. }) => self.effects_event(ev),
             Ev::PeerColors { names, profiles } => self.on_peer_colors(names, profiles),
             Ev::EmojiStatuses(ids) => self.on_emoji_statuses(ids),
             ev @ (Ev::Contacts(_) | Ev::ContactResults { .. } | Ev::ChatCreated(_) | Ev::ChannelUsernameCheck { .. }) => self.new_chat_event(ev),
             Ev::Error(e) => {
+                if self.backend.is_none() && matches!(self.screen, Screen::Login(Step::Accounts)) {
+                    return;
+                }
                 crate::errlog::record(&e);
                 if let Some(n) = &mut self.new_chat {
                     n.busy = false;
@@ -1263,13 +1299,20 @@ impl App {
             Ev::UsernameCheck { name, state } => self.on_username_check(name, state),
             Ev::Outbox(list) => self.restore_outbox(list),
             Ev::QueueSent { key, peer } => self.queue_sent(key, peer),
+            Ev::OutgoingAck { key, id } => self.outgoing_ack(key, id),
             Ev::QueueFailed { key, error, retry } => self.queue_failed(key, error, retry),
         }
     }
 
     fn on_new_message(&mut self, m: Msg) {
+        if m.id > 0 {
+            self.replace_pending_bubble(m.peer, m.id);
+        }
         if !self.chats.iter().any(|chat| chat.id == m.peer && chat.noforwards) {
             self.message_archive.remember_live(&m);
+            if self.message_archive.prefs.keep_deleted || self.message_archive.prefs.keep_edits {
+                self.message_archive.save();
+            }
         }
         // New comment in the open discussion: a reply to the root or to another comment.
         if let Some(c) = self.comments.as_mut()
@@ -1285,22 +1328,25 @@ impl App {
         }
         let open = self.selected == Some(m.peer);
         let focused = self.ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        let alert = !m.out && (!open || !focused) && self.chats.iter().any(|c| c.id == m.peer && !c.muted);
+        let first_delivery = !m.out && self.first_alert_delivery(m.peer, m.id);
+        let alert = first_delivery && (!open || !focused) && self.chats.iter().find(|c| c.id == m.peer).is_some_and(|chat| {
+            !chat.muted && !message_archive::matches_message_terms(&m, chat.display_title(), &self.message_archive.prefs.message_terms())
+        });
         if alert {
             self.message_sound(m.peer);
         }
-        if self.settings.notifications
+        if self.settings.notifications && !self.settings.streamer_mode
             && alert
             && let Some(chat) = self.chats.iter().find(|c| c.id == m.peer)
         {
             // Under a local passcode, don't show who sent what.
-            let (title, body) = if self.lock.on {
-                ("Glassgram".to_owned(), l!("Нове повідомлення", "New message").to_owned())
+            let (title, sender, body) = if self.lock.on {
+                (crate::APP_NAME.to_owned(), "", l!("Нове повідомлення", "New message").to_owned())
             } else {
-                let body = if chat.kind == ChatKind::Group && !m.sender.is_empty() { format!("{}: {}", m.sender, quote(&m)) } else { quote(&m) };
-                (chat.title.clone(), body)
+                let sender = if chat.kind == ChatKind::Group { m.sender.as_str() } else { "" };
+                (chat.display_title().to_owned(), sender, quote(&m))
             };
-            self.message_alert(m.peer, &title, &body);
+            self.message_alert(m.peer, &title, sender, &body);
         }
         if !m.out && m.mentioned && !self.history.get(&m.peer).is_some_and(|l| l.iter().any(|x| x.id == m.id)) {
             self.live_mark(m.peer, m.id, false);
@@ -1339,6 +1385,9 @@ impl App {
         match self.chats.iter_mut().find(|c| c.id == m.peer) {
             Some(chat) => {
                 chat.last_text = if m.out { lf!("Ви: {preview}", "You: {preview}") } else { preview };
+                chat.last_sender = (!m.out && matches!(chat.kind, ChatKind::Group | ChatKind::Channel)
+                    && !m.sender.is_empty() && m.sender_peer != Some(chat.id))
+                    .then(|| backend::PreviewSender { name: m.sender.clone(), peer: m.sender_peer });
                 chat.last_time = m.time.clone();
                 chat.last_ts = m.ts;
                 if (!open || self.message_archive.prefs.hide_read) && !m.out {
@@ -1423,6 +1472,7 @@ impl App {
                 title: hit.chat.clone(),
                 kind: hit.kind,
                 last_text: String::new(),
+                last_sender: None,
                 last_time: String::new(),
                 last_ts: 0,
                 unread: 0,
@@ -1581,6 +1631,19 @@ impl App {
                 self.open_link(&url);
             }
             Action::React(id, emoji) => self.react(peer, id, emoji),
+            Action::ReactCustom(message, id, alt) => self.react_choice(peer, message, backend::ReactionChoice::Custom { id, alt }),
+            Action::SenderProfile(message) => self.send(Cmd::LoadSender { from: peer, message }),
+            Action::OwnProfile => {
+                if !self.settings_open {
+                    self.open_settings();
+                }
+                self.open_settings_page(SettingsTab::Account);
+            }
+            Action::SavedProfile(source) => {
+                if let Some(profile) = self.saved.sources.iter().find(|c| c.id == source).cloned() {
+                    self.open_sender_info(peer, profile);
+                }
+            }
             Action::Button(id, row, col) => self.press_bot_button(peer, id, row, col),
             Action::OpenHidden(url) => self.opening = Some(confirm::Opening::Link(url)),
             Action::Open(target) => self.open_target(peer, target),
@@ -1693,6 +1756,20 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background();
+        self.poll_alerts();
+        self.tray_events();
+        let events: Vec<Ev> = self.backend.as_ref().map(|b| b.rx.try_iter().collect()).unwrap_or_default();
+        let account = self.accounts.active;
+        for ev in events {
+            if self.accounts.active != account {
+                break;
+            }
+            self.push_event(ev);
+        }
+    }
+
     fn on_exit(&mut self) {
         self.close_web_apps();
         self.save_chats();
@@ -1711,23 +1788,11 @@ impl eframe::App for App {
             self.send(Cmd::ReloadImages(reload));
         }
         self.custom_emoji_frame(ui.ctx());
-        let events: Vec<Ev> = self.backend.as_ref().map(|b| b.rx.try_iter().collect()).unwrap_or_default();
-        let account = self.accounts.active;
         self.poll_web_apps();
-        self.poll_background();
-        self.poll_alerts();
-        for ev in events {
-            // After an account switch, the remaining events come from the old backend.
-            if self.accounts.active != account {
-                break;
-            }
-            self.push_event(ev);
-        }
         while let Ok((peer, paths, as_file)) = self.picked_rx.try_recv() {
             self.send_files(peer, paths, as_file);
         }
         self.poll_player();
-        self.tray_events();
         self.take_profile_photos();
         self.take_chat_photos();
         let light = match self.settings.theme {
@@ -1736,6 +1801,7 @@ impl eframe::App for App {
             settings::Theme::System => ui.ctx().system_theme() == Some(egui::Theme::Light),
         };
         glass::set_msg_font(self.settings.text_size);
+        glass::set_tint(self.settings.glass_tint);
         let s = &self.settings;
         let access = glass::set_access(s.reduce_transparency, s.increase_contrast, s.reduce_motion);
         if light != glass::is_light() || access {
@@ -1751,11 +1817,6 @@ impl eframe::App for App {
         }
         glass::background(ui.painter(), ui.max_rect(), now);
         ui.ctx().request_repaint_after(Duration::from_millis(33));
-        #[cfg(target_os = "windows")]
-        let mut content = window_chrome::content_ui(ui, frame);
-        #[cfg(target_os = "windows")]
-        let ui = &mut content;
-
         // Auto-lock after inactivity.
         if ui.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
             self.lock.last_activity = now;
@@ -1764,7 +1825,24 @@ impl eframe::App for App {
         if !self.settings.passcode.is_empty() && idle > 0.0 && now - self.lock.last_activity > idle {
             self.lock.on = true;
         }
-        if self.lock.on && !self.settings.passcode.is_empty() && matches!(self.screen, Screen::Main) {
+        let locked = self.lock.on && !self.settings.passcode.is_empty() && matches!(self.screen, Screen::Main);
+        if !locked && matches!(self.screen, Screen::Main) {
+            self.window_wallpaper(ui);
+        }
+        #[cfg(target_os = "windows")]
+        let mut content = window_chrome::content_ui(ui, frame);
+        #[cfg(target_os = "windows")]
+        let ui = &mut content;
+        #[cfg(windows)]
+        self.alert_cards_view();
+        #[cfg(target_os = "windows")]
+        if self.capture_protection != self.settings.streamer_mode
+            && window_chrome::protect_capture(frame, self.settings.streamer_mode)
+        {
+            self.capture_protection = self.settings.streamer_mode;
+        }
+
+        if locked {
             self.viewer = None;
             self.lock_view(ui);
             return;
@@ -1808,6 +1886,7 @@ impl eframe::App for App {
         }
         self.wallpaper_picker_view(ui);
         self.info_confirm_view(ui);
+        self.logout_confirm_view(ui);
         self.opening_view(ui);
         self.web_app_ask_view(ui);
         self.attach_ask_view(ui);
@@ -1877,6 +1956,7 @@ fn chat_row(
     chat: &ChatInfo,
     selected: bool,
     avatar: Option<&TextureHandle>,
+    sender_avatar: Option<&TextureHandle>,
     typing: Option<&str>,
     draft: Option<&str>,
     tags: &[(String, i32)],
@@ -1923,7 +2003,7 @@ fn chat_row(
     }
     let mute_w = if chat.muted { 18.0 } else { 0.0 };
     let status_w = if chat.emoji_status.is_some() { namecolor::STATUS_PT + 4.0 } else { 0.0 };
-    let title = elided(ui, &chat.title, 15.0, ink(), rect.right() - tx - time_w - 22.0 - mute_w - status_w);
+    let title = elided(ui, chat.display_title(), 15.0, ink(), rect.right() - tx - time_w - 22.0 - mute_w - status_w);
     let title_w = title.size().x;
     p.galley(pos2(tx, mid - above), title, ink());
     let title_w = title_w + namecolor::status_after(p, pos2(tx + title_w, title_y), chat.emoji_status, namecolor::STATUS_PT);
@@ -1969,7 +2049,22 @@ fn chat_row(
             p.galley(preview_pos + vec2(lw, 0.0), elided(ui, &text, 13.5, ink_dim(), preview_w - lw), ink_dim());
         }
         (None, None) => {
-            p.galley(preview_pos, elided(ui, &chat.last_text, 13.5, ink_dim(), preview_w), ink_dim());
+            let mut pos = preview_pos;
+            let mut width = preview_w;
+            if let Some(sender) = &chat.last_sender {
+                if let Some(tex) = sender_avatar.filter(|_| width >= 70.0) {
+                    glass::avatar(p, pos + vec2(7.5, 8.5), 7.5, &sender.name, 0, None, Some(tex));
+                    pos.x += 19.0;
+                    width -= 19.0;
+                }
+                let name = format!("{}: ", sender.name);
+                let label = elided(ui, &name, 13.5, ink(), width * 0.55);
+                let label_w = label.size().x + 3.0;
+                p.galley(pos, label, ink());
+                pos.x += label_w;
+                width -= label_w;
+            }
+            p.galley(pos, elided(ui, &chat.last_text, 13.5, ink_dim(), width), ink_dim());
         }
     }
     if resp.hovered() {
@@ -2118,18 +2213,13 @@ fn notify(title: &str, body: &str) {
 }
 
 /// Saves a clipboard image as PNG in the cache to send as a photo.
-fn save_clipboard_image(img: &arboard::ImageData<'_>) -> Option<PathBuf> {
-    let buf = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.to_vec())?;
+fn save_clipboard_image([width, height]: [usize; 2], bytes: Vec<u8>) -> Option<PathBuf> {
+    let buf = image::RgbaImage::from_raw(u32::try_from(width).ok()?, u32::try_from(height).ok()?, bytes)?;
     let dir = backend::data_dir().join("cache");
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(format!("clipboard-{}.png", jiff::Timestamp::now().as_millisecond()));
     buf.save(&path).ok()?;
     Some(path)
-}
-
-fn setup_style(ctx: &egui::Context) {
-    format::install_fonts(ctx);
-    apply_theme(ctx, false);
 }
 
 /// Theme: glass colors (`glass::set_light`) and egui widget colors (menus, checkboxes, selection).

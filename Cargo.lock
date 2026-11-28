@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "glassgram"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "aes",
  "arboard",
@@ -2134,6 +2134,7 @@ dependencies = [
  "spellbook",
  "sys-locale",
  "tao",
+ "tauri-winrt-notification",
  "tokio",
  "tray-icon",
  "ttf-parser",

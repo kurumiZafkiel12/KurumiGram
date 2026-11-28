@@ -23,6 +23,24 @@ pub(super) struct Playback {
 }
 
 impl App {
+    pub(super) fn restore_archived_media(&mut self, messages: &[Msg]) {
+        for m in messages.iter().filter(|m| m.local_deleted && (m.photo || m.media.is_some())) {
+            let (photo, media) = self.message_archive.local_media(m);
+            let key = ImgKey::Photo(m.peer, m.id);
+            if !self.textures.contains_key(&key)
+                && let Some(path) = photo
+                && let Ok(image) = image::open(path)
+            {
+                let rgba = image.thumbnail(900, 900).to_rgba8();
+                let color = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+                self.push_event(Ev::Image { key, image: color });
+            }
+            if let Some(path) = media {
+                self.playback.files.insert((m.peer, m.id), path);
+            }
+        }
+    }
+
     pub(super) fn play(&mut self, peer: PeerId, id: i32) {
         if self.playback.player.is(peer, id) {
             if self.playback.player.playing() { self.playback.player.pause() } else { self.playback.player.resume() }
@@ -39,7 +57,9 @@ impl App {
             return;
         }
         // Our own voice message is marked as listened by the other side, not by us.
-        if let Some(m) = self.find_mut(peer, id).filter(|m| m.media_unread && !m.out) {
+        if !self.message_archive.prefs.hide_media_receipts
+            && let Some(m) = self.find_mut(peer, id).filter(|m| m.media_unread && !m.out)
+        {
             m.media_unread = false;
             self.send(Cmd::MarkListened { peer, id });
         }
@@ -176,6 +196,9 @@ impl App {
             Some(v) if v.peer == peer => v.show_id(id),
             _ => self.viewer = Some(Viewer::new(peer, id)),
         }
+        if self.find(peer, id).is_some_and(|m| m.local_deleted) {
+            return;
+        }
         if !self.textures.contains_key(&ImgKey::Full(peer, id)) {
             self.send(Cmd::LoadFullPhoto { peer, id });
         }
@@ -190,7 +213,8 @@ impl App {
         let (peer, id) = (v.peer, v.id);
         let full = self.textures.get(&ImgKey::Full(peer, id));
         let tex = full.or_else(|| self.textures.get(&ImgKey::Photo(peer, id))).cloned();
-        let loading = full.is_none() && self.backend.is_some();
+        let archived = self.find(peer, id).is_some_and(|m| m.local_deleted);
+        let loading = full.is_none() && self.backend.is_some() && !archived;
         // A view-once photo is shown alone: no neighbours to page to, nothing to save.
         let once = self.is_view_once(peer, id);
         let ids = if once { Vec::new() } else { self.photo_ids(peer) };
@@ -200,7 +224,7 @@ impl App {
         match v.ui(ui, tex.as_ref(), &caption, (pos, ids.len()), loading) {
             Some(ViewerAction::Close) => self.viewer = None,
             Some(ViewerAction::Download) if once => self.toast = Some((l!("Одноразове фото не можна зберегти", "A view-once photo can't be saved").into(), 0.0, true)),
-            Some(ViewerAction::Download) if !self.protected(peer, &[id]) => self.send(Cmd::Download { peer, id }),
+            Some(ViewerAction::Download) if !archived && !self.protected(peer, &[id]) => self.send(Cmd::Download { peer, id }),
             Some(ViewerAction::Prev) if pos > 1 => self.open_viewer(peer, ids[pos - 2]),
             Some(ViewerAction::Next) if pos < ids.len() => self.open_viewer(peer, ids[pos]),
             _ => {}

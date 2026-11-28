@@ -166,13 +166,23 @@ pub fn notify(title: &str, body: &str) {
     let title = title.to_owned();
     let body: String = body.chars().take(180).collect();
     std::thread::spawn(move || {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = windows_notifications::toast(&title, "", &body, None).show();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
         let mut n = notify_rust::Notification::new();
-        n.appname("Glassgram").summary(&title).body(&body);
+        n.appname(crate::APP_NAME).summary(&title).body(&body);
         #[cfg(target_os = "linux")]
         n.icon("mail-message-new");
         let _ = n.show();
+        }
     });
 }
+
+#[cfg(target_os = "windows")]
+mod windows_notifications;
 
 /// A message notification with buttons. `actions` are (key, label); the key the user picked —
 /// `"default"` for a click on the notification itself — goes to `on_action`, nothing when it is
@@ -185,19 +195,34 @@ pub fn notify(title: &str, body: &str) {
 pub fn notify_actions(
     replace: u32,
     title: &str,
+    sender: &str,
     body: &str,
+    avatar: Option<PathBuf>,
     actions: Vec<(&'static str, String)>,
     on_shown: impl FnOnce(u32) + Send + 'static,
     on_action: impl FnOnce(&str) + Send + 'static,
 ) {
     let title = title.to_owned();
+    let sender = sender.to_owned();
     let body: String = body.chars().take(180).collect();
     std::thread::spawn(move || {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = replace;
+            windows_notifications::message(&title, &sender, &body, avatar.as_deref(), actions, on_shown, on_action);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
         let mut n = notify_rust::Notification::new();
-        n.appname("Glassgram").summary(&title).body(&body);
+        let body = if sender.is_empty() { body } else { format!("{sender}: {body}") };
+        n.appname(crate::APP_NAME).summary(&title).body(&body);
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            n.icon("mail-message-new");
+            if let Some(avatar) = &avatar {
+                n.image_path(avatar.to_string_lossy().as_ref());
+            } else {
+                n.icon("mail-message-new");
+            }
             if replace != 0 {
                 n.id(replace);
             }
@@ -209,9 +234,7 @@ pub fn notify_actions(
             n.action(key, label);
         }
         #[cfg(target_os = "macos")]
-        let _ = (replace, actions, on_action);
-        #[cfg(target_os = "windows")]
-        let _ = replace;
+        let _ = (replace, actions, avatar, on_action);
         let Ok(handle) = n.show() else { return };
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -226,19 +249,11 @@ pub fn notify_actions(
                 }
             });
         }
-        #[cfg(target_os = "windows")]
-        {
-            on_shown(0);
-            let _ = handle.wait_for_response(|r: &notify_rust::NotificationResponse| match r {
-                notify_rust::NotificationResponse::Default => on_action("default"),
-                notify_rust::NotificationResponse::Action(key) => on_action(key),
-                _ => {}
-            });
-        }
         #[cfg(target_os = "macos")]
         {
             let _ = handle;
             on_shown(0);
+        }
         }
     });
 }

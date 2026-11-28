@@ -411,7 +411,16 @@ const NOTO_COLOR_EMOJI: &[u8] = include_bytes!("../assets/fonts/NotoColorEmoji-C
 
 /// Ubuntu font (Ubuntu Font Licence, `assets/fonts/UFL.txt`), embedded in the program.
 /// The default egui fonts stay as fallbacks, for symbols missing from Ubuntu and the emoji font.
-pub fn install_fonts(ctx: &eframe::egui::Context) {
+pub fn read_custom_font(path: &std::path::Path) -> Option<Vec<u8>> {
+    if std::fs::metadata(path).ok()?.len() > 32 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    ttf_parser::Face::parse(&bytes, 0).ok()?;
+    Some(bytes)
+}
+
+pub fn install_fonts(ctx: &eframe::egui::Context, custom: Option<Vec<u8>>) {
     use eframe::egui::{FontData, FontDefinitions};
     use std::sync::Arc;
     const FACES: [(&str, &[u8]); 4] = [
@@ -439,6 +448,11 @@ pub fn install_fonts(ctx: &eframe::egui::Context) {
         let chain = std::iter::once(name.to_owned()).chain(fallback.iter().cloned()).collect();
         let family = if name == "ubuntu" { FontFamily::Proportional } else { FontFamily::Name(name.into()) };
         fonts.families.insert(family, chain);
+    }
+    if let Some(bytes) = custom {
+        let name = "user-font".to_owned();
+        fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, name);
     }
     ctx.set_fonts(fonts);
 }

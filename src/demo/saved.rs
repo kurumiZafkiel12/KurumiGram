@@ -24,7 +24,7 @@ pub(super) fn handle(app: &mut App, cmd: Cmd) {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|mut m| {
-                    m.reactions = SAVED_TAGS.with_borrow(|t| t.iter().filter(|t| t.emoji == "👍" || m.id == 1).map(|t| Reaction { emoji: t.emoji.clone(), count: 1, mine: true }).collect());
+                    m.reactions = SAVED_TAGS.with_borrow(|t| t.iter().filter(|t| t.emoji == "👍" || m.id == 1).map(|t| Reaction { emoji: t.emoji.clone(), document_id: None, count: 1, mine: true }).collect());
                     m
                 })
                 .collect();

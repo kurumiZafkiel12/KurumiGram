@@ -45,6 +45,32 @@ pub(super) struct SendBox {
     temp: Vec<PathBuf>,
 }
 
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn image_only_paste_opens_attachment_preview() {
+        let ctx = egui::Context::default();
+        let mut app = App::fresh(ctx.clone(), Settings::default(), None, mpsc::channel().1);
+        let peer = PeerId::user_unchecked(1);
+        let field = egui::Id::new("clipboard-test-composer");
+        let image = egui::ColorImage::filled([2, 2], Color32::from_rgb(30, 80, 160));
+        let raw = egui::RawInput { events: vec![egui::Event::PasteImage(Arc::new(image))], ..Default::default() };
+        let _ = ctx.run_ui(raw, |ui| {
+            ui.memory_mut(|memory| memory.request_focus(field));
+            app.paste_files(ui, peer, field);
+        });
+        let attachment = app.send_box.take().expect("image opened the attachment preview");
+        assert_eq!(attachment.paths.len(), 1);
+        let path = &attachment.paths[0];
+        let decoded = image::open(path).expect("pasted PNG").to_rgba8();
+        let _ = std::fs::remove_file(path);
+        assert_eq!(decoded.dimensions(), (2, 2));
+        assert_eq!(decoded.get_pixel(0, 0).0, [30, 80, 160, 255]);
+    }
+}
+
 /// Archives being packed on a thread. Dropping it (the box closed) cancels the work.
 struct Packing {
     cancel: Arc<AtomicBool>,
@@ -336,6 +362,8 @@ impl App {
             return;
         }
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "send-box-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("send-box-bg"), Sense::CLICK);
         let w = screen.width().min(460.0) - 20.0;

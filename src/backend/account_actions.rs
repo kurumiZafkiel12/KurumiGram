@@ -15,6 +15,7 @@ pub struct CountryCode {
     pub code: String,
     pub iso2: String,
     pub name: String,
+    pub default_name: String,
 }
 
 /// Digits only: what the server expects for a phone number.
@@ -70,12 +71,12 @@ impl Worker {
                 };
                 let mut codes = Vec::new();
                 for tl::enums::help::Country::Country(c) in list.countries {
-                    let name = c.name.clone().filter(|n| !n.is_empty()).unwrap_or(c.default_name.clone());
+                    let name = country_name(&req.lang_code, &c.iso2, c.name.as_deref(), &c.default_name).to_owned();
                     for tl::enums::help::CountryCode::Code(code) in c.country_codes {
                         let prefixes = code.prefixes.unwrap_or_default();
                         let prefixes = if prefixes.is_empty() { vec![String::new()] } else { prefixes };
                         for p in prefixes {
-                            codes.push(CountryCode { digits: format!("{}{p}", code.country_code), code: code.country_code.clone(), iso2: c.iso2.clone(), name: name.clone() });
+                            codes.push(CountryCode { digits: format!("{}{p}", code.country_code), code: code.country_code.clone(), iso2: c.iso2.clone(), name: name.clone(), default_name: c.default_name.clone() });
                         }
                     }
                 }
@@ -153,12 +154,25 @@ impl Worker {
     }
 }
 
+fn country_name<'a>(lang: &str, iso: &str, translated: Option<&'a str>, default: &'a str) -> &'a str {
+    // Unicode CLDR Simplified Chinese territory names. Telegram sometimes supplies only English.
+    // cldr-json/cldr-localenames-full/main/zh/territories.json (blob 46f50fb3).
+    static ZH: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+    if lang.starts_with("zh") {
+        let names = ZH.get_or_init(|| serde_json::from_str(include_str!("../../assets/phone-regions-zh.json")).expect("bundled CLDR region names"));
+        if let Some(name) = names.get(iso) {
+            return name;
+        }
+    }
+    translated.filter(|name| !name.is_empty()).unwrap_or(default)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn code(digits: &str, iso2: &str) -> CountryCode {
-        CountryCode { digits: digits.into(), code: String::new(), iso2: iso2.into(), name: iso2.into() }
+        CountryCode { digits: digits.into(), code: String::new(), iso2: iso2.into(), name: iso2.into(), default_name: iso2.into() }
     }
 
     #[test]

@@ -84,7 +84,7 @@ impl App {
     }
 
     pub(super) fn chat_area(&mut self, ui: &mut Ui, rect: Rect) {
-        self.wallpaper_bg(ui, self.selected, rect);
+        self.chat_wallpaper(ui, rect);
         let Some(peer) = self.selected else {
             let pill = Rect::from_center_size(rect.center(), vec2(230.0, 44.0));
             glass::glass(ui.painter(), pill, Glass::panel(22.0));
@@ -132,6 +132,7 @@ impl App {
         child.set_clip_rect(rect);
         let pin_h = self.music_bar_h() + self.translate_bar_h(peer) + self.pin_bar_h(peer) + self.saved_bar_h(peer);
         let scroll_bottom = std::mem::take(&mut self.scroll.to_bottom);
+        let message_terms = self.message_archive.prefs.message_terms();
         let scrolled = egui::ScrollArea::vertical()
             .id_salt(("history", peer))
             .auto_shrink(false)
@@ -149,7 +150,9 @@ impl App {
                         // A tag keeps only messages carrying that reaction; it loads them all at once.
                         let tag = self.saved_tag(chat);
                         let tagged = |m: &Msg| tag.as_ref().is_none_or(|t| m.reactions.iter().any(|r| &r.emoji == t));
-                        let msgs: Vec<&Msg> = all.iter().filter(|m| topic.is_none_or(|t| m.topic_id() == t) && source.is_none_or(|s| m.saved_from == Some(s)) && tagged(m)).collect();
+                        let msgs: Vec<&Msg> = all.iter().filter(|m| topic.is_none_or(|t| m.topic_id() == t)
+                            && source.is_none_or(|s| m.saved_from == Some(s)) && tagged(m)
+                            && !super::message_archive::matches_message_terms(m, chat.display_title(), &message_terms)).collect();
                         let exhausted = tag.is_some() || match (topic, source) {
                             (Some(t), _) => self.forum.exhausted.contains(&(peer, t)),
                             (_, Some(s)) => self.saved.exhausted.contains(&s),
@@ -239,7 +242,9 @@ impl App {
                                 };
                                 let texs: Vec<_> = album.iter().map(|m| self.media_tex(peer, m)).collect();
                                 let hidden: Vec<bool> = album.iter().map(|m| self.media_hidden(peer, m)).collect();
-                                if let Some(a) = album_bubble(ui, &items, &texs, &hidden, look) {
+                                if let Some(a) = self.sender_bubble(ui, m, (group || chat.kind == ChatKind::Saved) && !look.picking, chat.kind == ChatKind::Saved, |ui| {
+                                    album_bubble(ui, &items, &texs, &hidden, look)
+                                }) {
                                     action = Some(a);
                                 }
                                 if let Some(c) = caption {
@@ -313,7 +318,6 @@ impl App {
         }
         // In channels views replace ticks; in "Saved Messages" there is nobody to read.
         let ticks = |m: &Msg| (m.out && !matches!(chat.kind, ChatKind::Channel | ChatKind::Saved)).then_some(m.id <= chat.read_out);
-        let mut action = None;
         // In a forum, a "reply" to the topic root is just a message in the topic, no quote.
         let quoted = m.reply_quote.as_ref().map(|q| q.replace('\n', " "));
         let reply = m.reply_to.filter(|r| topic.is_none_or(|t| *r != t)).map(|id| match (&m.reply_elsewhere, msgs.iter().find(|x| x.id == id)) {
@@ -354,9 +358,9 @@ impl App {
             manual,
             translated: shown.is_some(),
         };
-        if let Some(a) = bubble(ui, shown.as_ref().unwrap_or(m), look, reply, photo, sticker) {
-            action = Some(a);
-        }
+        let mut action = self.sender_bubble(ui, m, (group || chat.kind == ChatKind::Saved) && !look.picking, chat.kind == ChatKind::Saved, |ui| {
+            bubble(ui, shown.as_ref().unwrap_or(m), look, reply, photo, sticker)
+        });
         if !chat.noforwards {
             self.message_archive.show_versions(ui, m);
         }
@@ -395,6 +399,49 @@ impl App {
             }
             let a = (1.0 - age / JUMP_FLASH).clamp(0.0, 1.0) as f32;
             ui.painter().rect_filled(row.shrink2(vec2(4.0, 0.0)), 14.0, rgba(ACCENT, (a * 70.0) as u8));
+        }
+        action
+    }
+
+    fn sender_bubble(&self, ui: &mut Ui, m: &Msg, show_avatar: bool, saved: bool, draw: impl FnOnce(&mut Ui) -> Option<Action>) -> Option<Action> {
+        if !show_avatar {
+            return draw(ui);
+        }
+        let source = saved.then_some(m.saved_from).flatten()
+            .filter(|id| *id != m.peer && Some(*id) != self.profile.id)
+            .and_then(|id| self.saved.sources.iter().find(|chat| chat.id == id));
+        let own = (saved && source.is_none()) || (m.out && !m.as_channel);
+        let sender = source.map(|chat| chat.id).or_else(|| {
+            if own { self.profile.id.or(m.sender_peer).or(saved.then_some(m.peer)) } else { m.sender_peer }
+        });
+        let Some(sender) = sender else { return draw(ui) };
+        let name = source.map(|chat| chat.display_title())
+            .unwrap_or_else(|| if own && !self.me.is_empty() { &self.me } else { &m.sender });
+        let bubble_top = ui.cursor().top();
+        let mut body = ui.available_rect_before_wrap();
+        let avatar_x = if m.out {
+            body.max.x -= 36.0;
+            body.max.x + 16.0
+        } else {
+            body.min.x += 36.0;
+            body.min.x - 15.0
+        };
+        let action = ui.scope_builder(UiBuilder::new().max_rect(body), draw).inner;
+        let center = pos2(avatar_x, (ui.cursor().top() - 19.0).max(bubble_top + 18.0));
+        let rect = Rect::from_center_size(center, vec2(32.0, 32.0));
+        if ui.is_rect_visible(rect) {
+            let texture = self.textures.get(&ImgKey::Avatar(sender));
+            glass::avatar(ui.painter(), center, 16.0, name, sender.bot_api_dialog_id_unchecked(), Some(Icon::User), texture);
+            let label = l!("Відкрити профіль", "Open profile");
+            let response = ui.interact(rect, ui.scope_id().with(("sender-avatar", m.id)), Sense::click()).on_hover_text(name);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{label} · {name}")));
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                return Some(if let Some(source) = source { Action::SavedProfile(source.id) }
+                    else if own { Action::OwnProfile } else { Action::SenderProfile(m.id) });
+            }
         }
         action
     }
@@ -468,7 +515,7 @@ impl App {
             self.search_members_due(peer, now);
         } else {
             let title_w = search_btn.left() - text_x - 12.0;
-            let title = open_topic.as_ref().map_or(chat.title.as_str(), |t| t.title.as_str());
+            let title = open_topic.as_ref().map_or(chat.display_title(), |t| t.title.as_str());
             let status = chat.emoji_status.filter(|_| open_topic.is_none());
             let status_w = if status.is_some() { namecolor::STATUS_PT + 4.0 } else { 0.0 };
             let g = elided(ui, title, 16.5, ink(), title_w - status_w);
@@ -566,7 +613,8 @@ impl App {
         if self.replacement_bars(ui, peer, rect, header, &b, now) {
             return;
         }
-        self.paste_files(ui, peer);
+        let hint = l!("Повідомлення", "Message");
+        self.paste_files(ui, peer, glass::text_area_id(ui, hint));
         if bot_menu > 0.0 {
             self.bot_menu_button(ui, circle(attach_btn.right() + 8.0));
         }
@@ -576,9 +624,9 @@ impl App {
         glass::glass(ui.painter(), input, Glass::tinted((input.height() / 2.0).min(25.0), glass::chrome(), 110).with_shadow().frosted(0.96));
         let arrow_edit = self.can_edit_by_arrow() && ui.input(|i| i.key_pressed(Key::ArrowUp) && i.modifiers.is_none());
         let send_mods = self.send_mods();
-        self.format_keys(ui, l!("Повідомлення", "Message"));
+        self.format_keys(ui, hint);
         let marks = self.spell_marks();
-        let (resp, submitted, at) = glass::rich_area(ui, input, &mut self.draft, l!("Повідомлення", "Message"), send_mods, &marks);
+        let (resp, submitted, at) = glass::rich_area(ui, input, &mut self.draft, hint, send_mods, &marks);
         // The price of each message, by the field's right edge (the hint names the field, so it stays).
         if let Some(n) = chat.paid_stars {
             let at = pos2(input.right() - 14.0, input.bottom() - COMPOSER_H / 2.0);

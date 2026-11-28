@@ -72,6 +72,41 @@ fn wrong_code(e: &InvocationError) -> bool {
 }
 
 impl Worker {
+    /// Verify the persisted authorization before showing the chat list.
+    pub(super) async fn restore_authorization(&self, client: &Client, session: &SqliteSession) -> Result<bool, String> {
+        let request = tl::functions::users::GetUsers { id: vec![tl::enums::InputUser::UserSelf] };
+        let target = match client.invoke(&request).await {
+            Ok(users) if users.iter().any(|user| matches!(user, tl::enums::User::User(_))) => return Ok(true),
+            Ok(_) => return Ok(false),
+            Err(e) if e.is("SESSION_REVOKED") || e.is("SESSION_EXPIRED") => return Ok(false),
+            Err(InvocationError::Rpc(e)) if e.name == "USER_MIGRATE" => e.value.and_then(|dc| i32::try_from(dc).ok()),
+            Err(e) if e.is("AUTH_KEY_UNREGISTERED") => None,
+            Err(e) => return Err(lf!("Не вдалося підключитися: {e}", "Could not connect: {e}")),
+        };
+
+        // Older sessions can have a stale home DC after a QR migration. Only reuse a
+        // stored DC key if Telegram confirms it belongs to the same local account.
+        let Some(PeerInfo::User { id, .. }) = session.peer(PeerId::self_user()).await.map_err(|e| e.to_string())? else {
+            return Ok(false);
+        };
+        let home = session.home_dc_id().map_err(|e| e.to_string())?;
+        for dc in target.into_iter().chain((1..=5).filter(|dc| Some(*dc) != target)) {
+            if dc == home || !session.dc_option(dc).map_err(|e| e.to_string())?.is_some_and(|option| option.auth_key.is_some()) {
+                continue;
+            }
+            match client.invoke_in_dc(dc, &request).await {
+                Ok(users) if users.iter().any(|user| matches!(user, tl::enums::User::User(u) if u.id == id)) => {
+                    session.set_home_dc_id(dc).await.map_err(|e| e.to_string())?;
+                    return Ok(true);
+                }
+                Ok(_) => {}
+                Err(e) if e.is("AUTH_KEY_UNREGISTERED") || e.is("SESSION_REVOKED") || e.is("SESSION_EXPIRED") || e.is("USER_MIGRATE") => {}
+                Err(e) => return Err(lf!("Не вдалося підключитися: {e}", "Could not connect: {e}")),
+            }
+        }
+        Ok(false)
+    }
+
     /// `auth.sendCode`, moving to the account's DC when the server asks (as grammers does).
     async fn send_code(&self, phone: &str) -> Result<tl::enums::auth::SentCode, String> {
         let client = self.client()?;
@@ -150,11 +185,10 @@ impl Worker {
         match client.invoke(&req).await {
             Ok(auth) => self.on_authorization(auth).await,
             Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
+                self.password_pending = true;
                 let tl::enums::account::Password::Password(pw) =
                     client.invoke(&tl::functions::account::GetPassword {}).await.map_err(|e| format!("2FA: {e}"))?;
-                let pt = PasswordToken::new(pw);
-                self.out.send(Ev::NeedPassword(pt.hint().map(str::to_owned)));
-                self.password_token = Some(pt);
+                self.out.send(Ev::NeedPassword(pw.hint));
                 Ok(())
             }
             Err(e) if wrong_code(&e) => Err(l!("Невірний код", "Wrong code").into()),
@@ -166,6 +200,7 @@ impl Worker {
         match cmd {
             Cmd::RequestCode(phone) => {
                 self.stop_qr();
+                self.password_pending = false;
                 let phone = phone.trim().to_owned();
                 let sent = self.send_code(&phone).await?;
                 self.on_sent_code(phone, sent).await
@@ -211,19 +246,30 @@ impl Worker {
                 self.on_sent_code(phone, sent).await
             }
             Cmd::SubmitPassword(pw) => {
+                if !self.password_pending {
+                    return Err(l!("Почніть вхід знову", "Start sign-in again").into());
+                }
                 let client = self.client()?;
-                let token = self.password_token.take().ok_or(l!("Пароль не очікувався", "Password was not expected"))?;
+                // Fetch fresh SRP parameters on each attempt so a failed check can be retried.
+                let tl::enums::account::Password::Password(challenge) =
+                    client.invoke(&tl::functions::account::GetPassword {}).await.map_err(|e| format!("2FA: {e}"))?;
+                if challenge.current_algo.is_none() || challenge.srp_b.is_none() || challenge.srp_id.is_none() {
+                    return Err(l!("Почніть вхід знову", "Start sign-in again").into());
+                }
+                let token = PasswordToken::new(challenge);
                 match client.check_password(token, pw.as_bytes()).await {
-                    Ok(_) => self.after_login().await,
-                    Err(SignInError::InvalidPassword(pt)) => {
-                        self.password_token = Some(pt);
-                        Err(l!("Невірний пароль", "Wrong passcode").into())
+                    Ok(_) => {
+                        self.password_pending = false;
+                        self.login_token = None;
+                        self.after_login().await
                     }
+                    Err(SignInError::InvalidPassword(_)) => Err(l!("Невірний пароль", "Wrong passcode").into()),
                     Err(e) => Err(e.to_string()),
                 }
             }
             Cmd::QrLogin => {
                 self.stop_qr();
+                self.password_pending = false;
                 let client = self.client()?;
                 let session = self.session.clone().ok_or(l!("Немає сесії", "No session"))?;
                 self.qr_task = Some(tokio::spawn(qr_loop(
@@ -238,8 +284,11 @@ impl Worker {
                 Ok(())
             }
             Cmd::QrPassword(pt) => {
-                self.out.send(Ev::NeedPassword(pt.hint().map(str::to_owned)));
-                self.password_token = Some(pt);
+                if self.qr_task.is_some() {
+                    self.stop_qr();
+                    self.password_pending = true;
+                    self.out.send(Ev::NeedPassword(pt.hint().map(str::to_owned)));
+                }
                 Ok(())
             }
             Cmd::QrSuccess(auth) => {
@@ -249,6 +298,9 @@ impl Worker {
             Cmd::Logout => {
                 self.stop_qr();
                 let client = self.client()?;
+                if let Some(task) = self.update_task.take() {
+                    task.abort();
+                }
                 let _ = client.sign_out().await;
                 self.forget_session();
                 Ok(())
@@ -260,6 +312,10 @@ impl Worker {
     /// Drops the connection, the session file and the cache: after logging out or deleting the account.
     pub(super) fn forget_session(&mut self) {
         self.stop_qr();
+        self.password_pending = false;
+        if let Some(task) = self.update_task.take() {
+            task.abort();
+        }
         self.client = None;
         self.session = None;
         self.loader = None;

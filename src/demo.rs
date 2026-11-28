@@ -110,6 +110,7 @@ pub fn data() -> (String, Vec<ChatInfo>, HashMap<PeerId, Vec<Msg>>) {
                 id: i as i32 + 1,
                 out: *out,
                 sender: sender.to_string(),
+                sender_peer: None,
                 sender_color: demo_color(sender),
                 spans: format::from_entities(&text, &ents, 0),
                 comments: (id == 4 && !*out).then_some(3),
@@ -148,6 +149,8 @@ pub fn data() -> (String, Vec<ChatInfo>, HashMap<PeerId, Vec<Msg>>) {
             title: title.into(),
             kind,
             last_text: if last.out { lf!("Ви: {}", "You: {}", last.text) } else { last.text.replace('\n', " ") },
+            last_sender: (kind == ChatKind::Group && !last.out && !last.sender.is_empty())
+                .then(|| crate::backend::PreviewSender { name: last.sender.clone(), peer: None }),
             last_time: last.time.clone(),
             last_ts: 100 - id,
             unread,
@@ -284,6 +287,8 @@ pub fn handle(app: &mut App, cmd: Cmd) {
         cmd @ (Cmd::LoadStories { .. } | Cmd::LoadStoryTargets { .. } | Cmd::CanPostStory { .. } | Cmd::PostStory { .. } | Cmd::LoadPeerStories { .. } | Cmd::LoadStoryVideo { .. } | Cmd::ReadStories { .. } | Cmd::ReactStory { .. } | Cmd::StoryStealth { .. } | Cmd::LoadProfileStories { .. } | Cmd::LoadStoryAlbums { .. } | Cmd::LoadStoryViewers { .. } | Cmd::ReplyStory { .. }) => stories::handle(app, cmd),
         cmd @ (Cmd::LoadSavedDialogs { .. } | Cmd::LoadSavedTags { .. } | Cmd::RenameSavedTag { .. } | Cmd::LoadSavedTagged { .. } | Cmd::LoadSavedHistory { .. }) => saved::handle(app, cmd),
         Cmd::LoadCustomEmoji(ids) => custom_emoji::load(app, ids),
+        Cmd::LoadMoreReactions => app.push_event(Ev::ReactionArtwork { artwork: Vec::new(), expanded: true }),
+        Cmd::LoadSender { .. } | Cmd::LoadEmojiReactionPack { .. } | Cmd::React { .. } => {}
         Cmd::LoadEffects => effects::load(app),
         Cmd::LoadPeerColors => app.push_event(Ev::PeerColors { names: peer_colors(), profiles: Vec::new() }),
         Cmd::LoadEmojiStatuses => app.push_event(Ev::EmojiStatuses(custom_emoji::statuses())),
@@ -390,6 +395,7 @@ fn person(id: i64, name: &str, status: &str, presence: Presence) -> ChatInfo {
         title: name.into(),
         kind: ChatKind::User,
         last_text: status.into(),
+        last_sender: None,
         last_time: String::new(),
         last_ts: 0,
         unread: 0,
@@ -499,6 +505,7 @@ fn helper_bot() -> ChatInfo {
         title: "GlassHelperBot".into(),
         kind: ChatKind::Bot,
         last_text: String::new(),
+        last_sender: None,
         last_time: String::new(),
         last_ts: 0,
         unread: 0,
@@ -609,6 +616,7 @@ fn forum_chat() -> (ChatInfo, Vec<Msg>) {
             Msg {
                 id,
                 sender: sender.into(),
+                sender_peer: None,
                 out: sender.is_empty(),
                 spans: format::from_entities(&text, &ents, 0),
                 text,
@@ -623,7 +631,8 @@ fn forum_chat() -> (ChatInfo, Vec<Msg>) {
         id: peer,
         title: "Rust Ukraine".into(),
         kind: ChatKind::Group,
-        last_text: "Iryna: The changelog is ready, release notes are left.".into(),
+        last_text: "The changelog is ready, release notes are left.".into(),
+        last_sender: Some(crate::backend::PreviewSender { name: "Iryna".into(), peer: None }),
         last_time: "12:02".into(),
         last_ts: 97,
         unread: 4,
@@ -684,11 +693,11 @@ fn extras(id: i64, peer: PeerId, msgs: &mut Vec<Msg>) {
                 });
             }
             if let Some(m) = msgs.first_mut() {
-                m.reactions = vec![Reaction { emoji: "👍".into(), count: 3, mine: false }, Reaction { emoji: "🔥".into(), count: 1, mine: true }];
+                m.reactions = vec![Reaction { emoji: "👍".into(), document_id: None, count: 3, mine: false }, Reaction { emoji: "🔥".into(), document_id: None, count: 1, mine: true }];
             }
             // Unread reaction to our message.
             if let Some(m) = msgs.iter_mut().find(|m| m.id == DEMO_REACTED) {
-                m.reactions = vec![Reaction { emoji: "❤".into(), count: 1, mine: false }];
+                m.reactions = vec![Reaction { emoji: "❤".into(), document_id: None, count: 1, mine: false }];
             }
             let opt = |t: &str, v: i32, o: u8| PollOption { text: t.into(), option: vec![o], voters: v, chosen: false, correct: false };
             msgs.push(Msg {

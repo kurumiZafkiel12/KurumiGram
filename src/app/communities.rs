@@ -34,6 +34,8 @@ impl App {
             return;
         }
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "communities-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         if ui.interact(screen, ui.scope_id().with("communities-bg"), Sense::click()).clicked() {
             self.communities.open = false;

@@ -91,6 +91,8 @@ impl App {
     pub(super) fn topic_editor(&mut self, ui: &mut Ui) {
         let Some((peer, id, title, color)) = &mut self.forum.edit else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "topic-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("topic-bg"), Sense::CLICK);
         let rect = Rect::from_center_size(screen.center(), vec2(360.0, if id.is_none() { 210.0 } else { 160.0 }));
@@ -157,7 +159,9 @@ impl App {
                 }
                 let last = msgs.last().map(|m| m.id);
                 if !self.chats.iter().any(|chat| chat.id == peer && chat.noforwards) {
+                    self.message_archive.observe_page(&msgs);
                     self.message_archive.restore_page(peer, Some(topic), &mut msgs, older);
+                    self.restore_archived_media(&msgs);
                 }
                 // Topics share the chat history: merge without duplicates and keep order by id.
                 let list = self.history.entry(peer).or_default();

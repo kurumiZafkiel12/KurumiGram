@@ -70,6 +70,8 @@ impl App {
         let Some(open) = &self.user_qr.open else { return };
         let (username, own) = (open.username.clone(), open.own);
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "user-qr-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         let bg = ui.interact(screen, ui.scope_id().with("user-qr-bg"), Sense::CLICK);
         let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));

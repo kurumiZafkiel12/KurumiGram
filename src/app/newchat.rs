@@ -426,6 +426,8 @@ impl App {
         let Some(nc) = &mut self.new_chat else { return };
         let now = ui.input(|i| i.time);
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "new-chat-modal-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("new-chat-modal-bg"), Sense::CLICK);
         let tall = nc.kind != NewKind::Channel || nc.subscribers();

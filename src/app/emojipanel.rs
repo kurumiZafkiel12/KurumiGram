@@ -6,6 +6,63 @@ use super::*;
 /// Panel cell side, in points, before it stretches to fill the row.
 const CELL: f32 = 40.0;
 
+/// The default AyuGram artwork. Coordinates follow its 32 by 16, 72-pixel sprite sheets.
+fn paint_ayu_emoji(painter: &egui::Painter, emoji: &str, rect: Rect) -> bool {
+    const COLS: usize = 32;
+    const ROWS: usize = 16;
+    const TILE: usize = 72;
+    const SHEETS: [&[u8]; 8] = [
+        include_bytes!("../../assets/ayu-emoji/emoji_1.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_2.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_3.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_4.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_5.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_6.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_7.webp"),
+        include_bytes!("../../assets/ayu-emoji/emoji_8.webp"),
+    ];
+    static INDEX: std::sync::LazyLock<HashMap<String, usize>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../assets/ayu-emoji/index.json")).unwrap_or_default()
+    });
+    let bare = emoji.replace('\u{fe0f}', "");
+    let Some(&index) = INDEX.get(&bare) else { return false };
+    let sheet = index / (COLS * ROWS);
+    let ctx = painter.ctx();
+    let key = egui::Id::unique(("ayu-emoji-atlas", sheet));
+    let cached = ctx.data(|data| data.get_temp::<TextureHandle>(key));
+    let texture = if let Some(texture) = cached {
+        texture
+    } else {
+        let Some(bytes) = SHEETS.get(sheet) else { return false };
+        let Ok(image) = image::load_from_memory(bytes) else { return false };
+        let rgba = image.into_rgba8();
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+        let texture = ctx.load_texture(format!("AyuGram emoji sheet {sheet}"), color, TextureOptions::LINEAR);
+        ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
+        texture
+    };
+    let tile = index % (COLS * ROWS);
+    let x = ((tile % COLS) * TILE) as f32;
+    let y = ((tile / COLS) * TILE) as f32;
+    let size = texture.size_vec2();
+    let uv = Rect::from_min_max(
+        pos2((x + 0.5) / size.x, (y + 0.5) / size.y),
+        pos2((x + TILE as f32 - 0.5) / size.x, (y + TILE as f32 - 0.5) / size.y),
+    );
+    if uv.max.y > 1.0 {
+        return false;
+    }
+    painter.image(texture.id(), rect, uv, Color32::WHITE);
+    true
+}
+
+fn paint_picker_emoji(ui: &Ui, emoji: &str, rect: Rect, size: f32) {
+    if !paint_ayu_emoji(ui.painter(), emoji, Rect::from_center_size(rect.center(), vec2(size, size))) {
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, emoji, FontId::proportional(size), ink());
+    }
+}
+
 #[derive(Default)]
 pub(super) struct EmojiPanel {
     /// The skin tone picked for each emoji that has them, as Telegram Desktop remembers it.
@@ -40,7 +97,7 @@ impl App {
                             }
                             let tone = self.emoji_panel.tones.get(item.emoji).copied();
                             let shown = emoji::with_tone(item.emoji, tone);
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, &shown, FontId::proportional(cell * 0.62), ink());
+                            paint_picker_emoji(ui, &shown, r, cell * 0.70);
                             if item.toned && (resp.secondary_clicked() || resp.long_touched()) {
                                 self.emoji_panel.picker = Some((item.emoji, r));
                             } else if resp.clicked() {
@@ -80,7 +137,7 @@ impl App {
                 if resp.hovered() || self.emoji_panel.tones.get(base).copied() == tone {
                     ui.painter().rect_filled(r, side / 2.0, glass::veil(if resp.hovered() { 30 } else { 18 }));
                 }
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, emoji::with_tone(base, tone), FontId::proportional(25.0), ink());
+                paint_picker_emoji(ui, &emoji::with_tone(base, tone), r, 25.0);
                 if resp.clicked() {
                     chosen = Some(tone);
                 }
@@ -151,7 +208,7 @@ pub(super) fn big_emoji_bubble(ui: &mut Ui, m: &Msg, count: usize, look: Look) -
     if !m.reactions.is_empty() {
         action = reaction_chips(ui, m.id, &m.reactions, r.left(), m.out, r.right());
     }
-    resp.context_menu(|ui| message_menu(ui, m, look.chat, &mut action));
+    message_context_menu(&resp, m, look.chat, &mut action);
     if resp.double_clicked() {
         action = Some(Action::Reply(m.id));
     }

@@ -192,6 +192,8 @@ pub struct ChatInfo {
     pub title: String,
     pub kind: ChatKind,
     pub last_text: String,
+    #[serde(default)]
+    pub last_sender: Option<PreviewSender>,
     pub last_time: String,
     pub last_ts: i64,
     pub unread: i32,
@@ -236,6 +238,37 @@ pub struct ChatInfo {
     /// Each message here costs this many Stars (`send_paid_messages_stars`).
     #[serde(default)]
     pub paid_stars: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewSender {
+    pub name: String,
+    #[serde(with = "crate::cache::peer_id_opt")]
+    pub peer: Option<PeerId>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReactionArtwork {
+    pub emoji: String,
+    pub title: String,
+    pub icon: i64,
+    pub poster: Option<i64>,
+    pub appear: Option<i64>,
+    pub select: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReactionPack {
+    pub id: i64,
+    pub access_hash: i64,
+    pub title: String,
+    pub thumb: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReactionChoice {
+    Standard(String),
+    Custom { id: i64, alt: String },
 }
 
 /// Forum topic. The General topic has id 1.
@@ -399,6 +432,8 @@ pub struct MediaInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reaction {
     pub emoji: String,
+    #[serde(default)]
+    pub document_id: Option<i64>,
     pub count: i32,
     pub mine: bool,
 }
@@ -583,6 +618,10 @@ pub struct SearchHit {
 }
 
 impl ChatInfo {
+    pub fn display_title(&self) -> &str {
+        if self.kind == ChatKind::Saved { l!("Збережене", "Saved Messages") } else { &self.title }
+    }
+
     pub fn is_unread(&self) -> bool {
         self.unread > 0 || self.unread_mark
     }
@@ -640,6 +679,8 @@ pub struct Msg {
     pub peer: PeerId,
     pub out: bool,
     pub sender: String,
+    #[serde(default, with = "crate::cache::peer_id_opt")]
+    pub sender_peer: Option<PeerId>,
     /// The sender's name colour index (`None`: unknown, e.g. cached before it was kept).
     #[serde(default)]
     pub sender_color: Option<i32>,
@@ -758,6 +799,7 @@ impl Msg {
             peer,
             out: false,
             sender: String::new(),
+            sender_peer: None,
             sender_color: None,
             text: String::new(),
             time: String::new(),

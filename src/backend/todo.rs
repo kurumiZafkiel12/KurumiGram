@@ -73,7 +73,7 @@ impl Worker {
                 let local = ReplyTo::local(&reply_to);
                 let reply = reply_to.as_ref().map(|x| self.input_reply(x)).transpose()?;
                 let rid = jiff::Timestamp::now().as_nanosecond() as i64;
-                let sent = reply::send_raw(&client, r, "", Some(media.into()), reply, SendOpts::default(), send_as, rid).await.map_err(|e| explain(&e))?;
+                let sent = reply::send_raw(&client, r, "", Some(media.into()), reply, SendOpts::default(), send_as, rid, None).await.map_err(|e| explain(&e))?;
                 if let Some(m) = sent {
                     self.sent().emit(peer, &m, local, SendOpts::default());
                 }

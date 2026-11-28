@@ -496,7 +496,8 @@ impl App {
         }
         // Seen: the owner gets us in the viewers list, as with any client. Only stories the strip
         // has as active count, so a profile grid marks nothing the strip wouldn't.
-        if let (Some(s), Some(pi)) = (&story, pi)
+        if !self.message_archive.prefs.hide_story_views
+            && let (Some(s), Some(pi)) = (&story, pi)
             && s.id > self.stories.peers[pi].max_read
             && (!from_list || self.stories.peers[pi].ids.contains(&s.id))
         {

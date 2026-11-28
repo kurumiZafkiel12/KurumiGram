@@ -66,8 +66,25 @@ impl Loader {
                 }
             };
             let max_px = (max_pt * this.out.ctx.pixels_per_point()).ceil() as u32;
-            let decoded = tokio::task::spawn_blocking(move || decode(&bytes, max_px)).await;
+            let avatar_path = matches!(key, ImgKey::Avatar(_)).then(|| path.clone());
+            let decoded = tokio::task::spawn_blocking(move || {
+                if file.starts_with("ste-emoji-") && file.ends_with(".webm") {
+                    let side = max_px.clamp(16, 80) as usize;
+                    let frame = crate::video::emoji_frames(&path, side, 1).into_iter().next()?;
+                    Some(ColorImage::from_rgba_unmultiplied([side, side], &frame))
+                } else if file.starts_with("ste-reaction-select-") {
+                    reaction_poster(&bytes, max_px)
+                } else if file.starts_with("ste-reaction-") && file.ends_with(".img") {
+                    let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+                    normalize_reaction_image(image, max_px.clamp(16, 128))
+                } else {
+                    decode(&bytes, max_px)
+                }
+            }).await;
             if let Ok(Some(image)) = decoded {
+                if let (ImgKey::Avatar(peer), Some(path)) = (key, avatar_path) {
+                    this.out.send(Ev::AvatarFile { peer, path });
+                }
                 this.out.send(Ev::Image { key, image });
             }
         });
@@ -119,6 +136,49 @@ impl Loader {
             None => self.fetch(key, file, PHOTO_PT, photo),
         }
     }
+}
+
+/// Use the same selection-animation artwork for the idle tile and the animation. Some files
+/// start with a sparse anticipation frame, so use the earliest full frame available.
+fn reaction_poster(bytes: &[u8], max_px: u32) -> Option<ColorImage> {
+    let side = max_px.clamp(16, 128);
+    let mut animation = crate::lottie::Lottie::load(bytes, side as u16).ok()?;
+    let duration = animation.duration();
+    let frames: Vec<_> = [0.0, 0.15, 0.35, 0.60, 0.90].into_iter().map(|position| {
+        let frame = animation.frame(duration * position);
+        let pixels = frame.chunks_exact(4).filter(|p| p[3] > 72).count();
+        (frame, pixels)
+    }).collect();
+    let maximum = frames.iter().map(|(_, pixels)| *pixels).max()?;
+    if maximum == 0 {
+        return None;
+    }
+    let (frame, _) = frames.into_iter().find(|(_, pixels)| *pixels * 5 >= maximum * 4)?;
+    normalize_reaction_image(image::RgbaImage::from_raw(side, side, frame)?, side)
+}
+
+fn normalize_reaction_image(image: image::RgbaImage, side: u32) -> Option<ColorImage> {
+    let (mut left, mut top, mut right, mut bottom) = (image.width(), image.height(), 0, 0);
+    for (x, y, p) in image.enumerate_pixels() {
+        if p[3] >= 64 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let (w, h) = (right - left, bottom - top);
+    let available = (side * 84 / 100).max(1);
+    let (width, height) = if w >= h { (available, (h * available / w).max(1)) }
+        else { ((w * available / h).max(1), available) };
+    let cropped = image::imageops::crop_imm(&image, left, top, w, h).to_image();
+    let scaled = image::imageops::resize(&cropped, width, height, image::imageops::FilterType::Lanczos3);
+    let mut output = image::RgbaImage::new(side, side);
+    image::imageops::replace(&mut output, &scaled, ((side - width) / 2).into(), ((side - height) / 2).into());
+    Some(ColorImage::from_rgba_unmultiplied([side as usize, side as usize], output.as_raw()))
 }
 
 /// Location of a document (sticker) to download: the file itself or its thumbnail.

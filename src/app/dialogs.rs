@@ -20,6 +20,8 @@ impl App {
         let peer = *peer;
         let title = self.chats.iter().find(|c| c.id == peer).map(|c| c.title.clone()).unwrap_or_default();
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "export-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("export-bg"), Sense::CLICK);
         let rect = Rect::from_center_size(screen.center(), vec2(380.0, 200.0));
@@ -50,6 +52,8 @@ impl App {
     pub(super) fn forward_view(&mut self, ui: &mut Ui, rect: Rect) {
         let Some(fw) = &mut self.forward else { return };
         // Dim the background and swallow clicks under the window.
+        let mut modal = super::confirm::modal_layer(ui, "forward-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(90));
         ui.interact(ui.max_rect(), ui.scope_id().with("forward-bg"), Sense::CLICK);
         glass::glass(ui.painter(), rect, Glass::panel(26.0).with_shadow());

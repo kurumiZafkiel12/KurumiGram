@@ -119,6 +119,13 @@ pub fn window() -> Option<isize> {
     Some(win::HWND.load(std::sync::atomic::Ordering::Relaxed)).filter(|&h| h != 0)
 }
 
+#[cfg(target_os = "windows")]
+pub fn window_hidden() -> bool {
+    window().is_some_and(|handle| unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(handle as _) == 0
+    })
+}
+
 /// Brings back a window hidden to the tray, from any thread: a hidden window gets no frames,
 /// so the UI couldn't do it itself (a click on a notification).
 pub fn show_window() {

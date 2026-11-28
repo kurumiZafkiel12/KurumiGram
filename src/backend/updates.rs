@@ -34,12 +34,18 @@ pub(super) async fn update_loop(
             },
         }
     }
-    let mut stream = match client.stream_updates(updates, UpdatesConfiguration { catch_up: false }).await {
+    let mut stream = match client.stream_updates(updates, UpdatesConfiguration { catch_up: true }).await {
         Ok(s) => s,
         Err(e) => return out.send(Ev::Error(lf!("Оновлення: {e}", "Updates: {e}"))),
     };
+    let mut failures = 0_u32;
+    let mut checkpoint = tokio::time::Instant::now();
     loop {
-        match stream.next().await {
+        let next = stream.next().await;
+        if next.is_ok() {
+            failures = 0;
+        }
+        match next {
             Ok(Update::NewMessage(m)) => {
                 if let Ok(Some(r)) = m.peer_ref().await {
                     refs.lock().unwrap().insert(r.id, r);
@@ -48,6 +54,9 @@ pub(super) async fn update_loop(
                 remember_name(&names, &m);
                 if let Some(s) = m.sender() {
                     out.send(Ev::Typing { peer: m.peer_id(), who: short_name(s), active: false });
+                    if m.peer_id() != s.id() && m.peer_id().kind() != grammers_client::session::types::PeerKind::User {
+                        loader.avatar(s);
+                    }
                 }
                 out.send(Ev::NewMsg(convert(&m, &names)));
             }
@@ -63,9 +72,25 @@ pub(super) async fn update_loop(
             }
             Ok(_) => {}
             Err(e) => {
-                out.send(Ev::Error(lf!("З'єднання втрачено: {e}", "Connection lost: {e}")));
-                break;
+                use grammers_client::InvocationError;
+                if matches!(&e, InvocationError::Dropped(_)) || matches!(&e, InvocationError::Rpc(rpc) if rpc.code == 401) {
+                    out.send(Ev::Error(lf!("З'єднання втрачено: {e}", "Connection lost: {e}")));
+                    break;
+                }
+                if failures == 0 {
+                    crate::errlog::record("Telegram live updates interrupted; retrying");
+                }
+                let delay = 1_u64 << failures.min(4);
+                failures = failures.saturating_add(1);
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                continue;
             }
+        }
+        if checkpoint.elapsed() >= Duration::from_secs(5) {
+            if stream.sync_update_state().await.is_err() {
+                crate::errlog::record("Could not checkpoint Telegram live updates");
+            }
+            checkpoint = tokio::time::Instant::now();
         }
     }
 }
@@ -81,6 +106,7 @@ pub(super) fn raw_event(u: &tl::enums::Update, names: &Names, notifs: &notify::N
         Ev::Typing { peer, who, active: !matches!(action, A::SendMessageCancelAction) }
     };
     Some(match u {
+        U::MessageId(m) => Ev::OutgoingAck { key: m.random_id, id: m.id },
         U::UserTyping(t) => {
             let peer = PeerId::user(t.user_id)?;
             typing(peer, peer, &t.action)

@@ -17,77 +17,326 @@ pub(super) fn day_chip(ui: &mut Ui, day: &str) -> egui::Response {
     resp.on_hover_text(l!("Перейти до дати", "Jump to date"))
 }
 
-/// Message bubble: [photo] + [author] [reply quote] [text] [time].
-pub(super) fn message_menu(ui: &mut Ui, m: &Msg, chat: Option<&ChatInfo>, action: &mut Option<Action>) {
-    // Protected content: no copying, saving or forwarding, as in Telegram.
-    let protected = m.noforwards || chat.is_some_and(|c| c.noforwards);
-    ui.set_min_width(170.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for e in emoji::QUICK_REACTIONS.iter().take(6) {
-            if ui.add(egui::Button::new(egui::RichText::new(*e).size(18.0)).frame(false)).clicked() {
-                *action = Some(Action::React(m.id, (*e).to_owned()));
+fn message_popup(resp: &egui::Response, contents: impl FnOnce(&mut Ui, egui::Id)) {
+    let state = resp.id.with("reaction-menu");
+    if !resp.context_menu_opened() || resp.secondary_clicked() {
+        resp.ctx.data_mut(|data| {
+            data.remove::<bool>(state);
+            data.remove::<f64>(state);
+            data.remove::<String>(state);
+            data.remove::<ReactionTab>(state);
+            data.remove::<f64>(state.with("expanded-at"));
+        });
+    }
+    egui::Popup::context_menu(resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(egui::Frame::new().inner_margin(2))
+        .show(|ui| {
+            ui.spacing_mut().interact_size.y = 28.0;
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let now = ui.input(|i| i.time);
+            ui.data_mut(|data| { data.get_temp_mut_or_insert_with::<f64>(state, || now); });
+            contents(ui, state);
+        });
+}
+
+fn reaction_surface(ui: &mut Ui, radius: f32, draw: impl FnOnce(&mut Ui)) {
+    let painter = ui.painter().clone();
+    let backing = painter.add(egui::Shape::Noop);
+    let frame = egui::Frame::new().inner_margin(7).show(ui, draw);
+    let glass = Glass::tinted(radius, glass::chrome(), if glass::is_light() { 150 } else { 125 })
+        .frosted(0.72).with_shadow();
+    painter.set(backing, egui::Shape::Vec(glass::glass_shapes(painter.pixels_per_point(), frame.response.rect, glass)));
+}
+
+fn quick_reaction_menu(ui: &mut Ui, state: egui::Id, id: i32, action: &mut Option<Action>) -> bool {
+    let expanded = ui.data(|data| data.get_temp::<bool>(state)).unwrap_or(false);
+    let fade = if glass::calm() { 1.0 } else {
+        ui.ctx().animate_bool_with_time(state.with("grid-fade"), expanded, 0.22)
+    };
+    if expanded {
+        reaction_surface(ui, 18.0, |ui| {
+            ui.multiply_opacity(fade);
+            reaction_browser(ui, state, id, action);
+        });
+        return true;
+    }
+
+    let opened = ui.data(|data| data.get_temp::<f64>(state));
+    let available = (((ui.ctx().content_rect().width() - 68.0) / 35.0) as usize).clamp(1, emoji::MESSAGE_QUICK_REACTIONS.len());
+    reaction_surface(ui, 24.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for emoji in custom_emoji::quick_reactions(ui.ctx()).iter().take(available) {
+                reaction_cell(ui, id, emoji, None, opened, action);
             }
+            let (rect, _) = ui.allocate_exact_size(vec2(34.0, 36.0), Sense::hover());
+            let label = l!("Більше реакцій", "More reactions");
+            let response = glass::icon_button(ui, rect.shrink(3.0), "more-reactions", Icon::ChevronDown, false, true)
+                .on_hover_text(label);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            if response.clicked() {
+                let now = ui.input(|i| i.time);
+                ui.data_mut(|data| {
+                    data.insert_temp(state, true);
+                    data.insert_temp(state.with("expanded-at"), now);
+                });
+                custom_emoji::open_reaction_catalog(ui.ctx());
+            }
+        });
+    });
+    false
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum ReactionTab {
+    #[default]
+    Standard,
+    Recent,
+    Pack(i64),
+}
+
+fn reaction_browser(ui: &mut Ui, state: egui::Id, id: i32, action: &mut Option<Action>) {
+    let screen = ui.ctx().content_rect();
+    let columns = (((screen.width() - 24.0) / 36.0) as usize).clamp(3, 9);
+    let width = columns as f32 * 36.0;
+    ui.set_width(width);
+    let (recent, packs) = custom_emoji::reaction_tabs(ui.ctx());
+    let mut tab = ui.data(|data| data.get_temp::<ReactionTab>(state)).unwrap_or_default();
+    let previous_tab = tab;
+    egui::ScrollArea::horizontal().max_width(width).scroll_source(egui::scroll_area::ScrollSource::ALL).id_salt("reaction-tabs").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            if ui.selectable_label(tab == ReactionTab::Recent, l!("Недавні реакції", "Recent reactions")).clicked() {
+                tab = ReactionTab::Recent;
+            }
+            if ui.selectable_label(tab == ReactionTab::Standard, l!("Усі реакції", "All reactions")).clicked() {
+                tab = ReactionTab::Standard;
+            }
+            for pack in &packs {
+                let (r, resp) = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::click());
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                let selected = tab == ReactionTab::Pack(pack.id);
+                if selected || resp.hovered() {
+                    ui.painter().rect_filled(r, 9.0, glass::veil(if selected { 50 } else { 26 }));
+                }
+                let icon = Rect::from_center_size(r.center(), vec2(24.0, 24.0));
+                let cover = pack.thumb.or_else(|| custom_emoji::reaction_pack_cover(ui.ctx(), pack.id));
+                if cover.is_none() {
+                    custom_emoji::request_reaction_pack(ui.ctx(), pack);
+                }
+                if !cover.is_some_and(|id| custom_emoji::paint_picker_emoji(ui.painter(), id, icon)) {
+                    let initials: String = pack.title.chars().take(2).collect();
+                    ui.painter().text(r.center(), Align2::CENTER_CENTER, initials, FontId::proportional(13.0), ink());
+                }
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &pack.title));
+                if resp.on_hover_text(&pack.title).clicked() {
+                    tab = ReactionTab::Pack(pack.id);
+                    custom_emoji::request_reaction_pack(ui.ctx(), pack);
+                }
+            }
+        });
+    });
+    let now = ui.input(|i| i.time);
+    let opened = ui.data_mut(|data| {
+        data.insert_temp(state, tab);
+        let opened = data.get_temp_mut_or_insert_with::<f64>(state.with("expanded-at"), || now);
+        if tab != previous_tab {
+            *opened = now;
+        }
+        *opened
+    });
+    let mut query = ui.data(|data| data.get_temp::<String>(state)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.add_sized([width - 39.0, 32.0], egui::TextEdit::singleline(&mut query).hint_text(l!("Пошук", "Search")));
+        let (rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+        let label = l!("Згорнути реакції", "Collapse reactions");
+        let response = glass::icon_button(ui, rect, "collapse-reactions", Icon::ChevronUp, false, true).on_hover_text(label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        if response.clicked() {
+            ui.data_mut(|data| data.insert_temp(state, false));
         }
     });
-    ui.separator();
-    if glass::menu_button(ui, Icon::Reply, l!("Відповісти", "Reply")).clicked() {
-        *action = Some(Action::Reply(m.id));
+    ui.data_mut(|data| data.insert_temp(state, query.clone()));
+    let items = match tab {
+        ReactionTab::Standard => custom_emoji::reaction_catalog(ui.ctx()).map(|mut items| {
+            items.sort_by_key(|(emoji, _)| crate::emoji::MESSAGE_QUICK_REACTIONS.iter().position(|e| e == emoji).unwrap_or(usize::MAX));
+            items.into_iter().map(|(emoji, title)| (backend::ReactionChoice::Standard(emoji), title)).collect()
+        }),
+        ReactionTab::Recent => Some(recent.into_iter().map(|item| (item, String::new())).collect()),
+        ReactionTab::Pack(id) => match custom_emoji::reaction_pack(ui.ctx(), id) {
+            Some(Some(items)) => Some(items.into_iter().map(|item| (item, String::new())).collect()),
+            Some(None) => {
+                ui.label(l!("Не вдалося завантажити реакції", "Could not load reactions"));
+                return;
+            }
+            None => None,
+        },
+    };
+    let Some(items): Option<Vec<(backend::ReactionChoice, String)>> = items else {
+        ui.spinner();
+        ui.label(l!("Завантаження…", "Loading…"));
+        return;
+    };
+    let needle = query.trim().to_lowercase();
+    let filtered: Vec<_> = items.iter().filter_map(|(item, title)| {
+        let (emoji, document) = match item {
+            backend::ReactionChoice::Standard(emoji) => (emoji, None),
+            backend::ReactionChoice::Custom { id, alt } => (alt, Some(*id)),
+        };
+        (emoji.contains(&needle) || title.to_lowercase().contains(&needle)).then_some((emoji, document))
+    }).collect();
+    if filtered.is_empty() {
+        ui.label(l!("Реакцій не знайдено", "No reactions found"));
+        return;
     }
-    if !protected && !m.text.is_empty() && glass::menu_button(ui, Icon::Copy, l!("Копіювати текст", "Copy text")).clicked() {
-        *action = Some(Action::Copy(m.text.clone()));
-    }
-    if !m.out && m.id > 0 && !m.text.is_empty() && glass::menu_button(ui, Icon::Translate, l!("Перекласти", "Translate")).clicked() {
-        *action = Some(Action::Translate(m.id));
-    }
-    if let Some(c) = chat {
-        chatview::pin_menu(ui, m, c, action);
-    }
-    if !protected && (m.photo || m.file.is_some() || m.media.is_some()) && glass::menu_button(ui, Icon::Download, l!("Завантажити", "Download")).clicked() {
-        *action = Some(Action::Download(m.id));
-    }
-    let plain = !m.photo && m.sticker.is_none() && m.file.is_none() && m.media.is_none();
-    if m.out && m.id > 0 && (plain || super::editmedia::editable_media(m)) && glass::menu_button(ui, Icon::Pencil, l!("Редагувати", "Edit")).clicked() {
-        *action = Some(Action::Edit(m.id));
-    }
-    polls::poll_menu(ui, m, action);
-    if !protected
-        && m.media.as_ref().is_some_and(|i| matches!(i.kind, MediaKind::Video | MediaKind::Gif | MediaKind::Round))
-        && glass::menu_button(ui, Icon::PlayCircle, l!("Відкрити в програвачі", "Open in player")).clicked()
-    {
-        *action = Some(Action::OpenExternal(m.id));
-    }
-    if m.sticker.is_some() && m.id > 0 {
-        if glass::menu_button(ui, Icon::Smile, l!("Переглянути набір", "View sticker set")).clicked() {
-            *action = Some(Action::StickerSet(m.id));
+    let height = (screen.height() - 130.0).clamp(64.0, 394.0);
+    egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).id_salt(("reaction-catalog", tab)).show(ui, |ui| {
+        for row in filtered.chunks(columns) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                for (emoji, document) in row {
+                    reaction_cell(ui, id, emoji, *document, Some(opened), action);
+                }
+            });
         }
-        if glass::menu_button(ui, Icon::Star, l!("Додати в обрані", "Add to Favourites")).clicked() {
-            *action = Some(Action::FaveSticker(m.id));
+    });
+}
+
+fn reaction_cell(ui: &mut Ui, id: i32, emoji: &str, document: Option<i64>, opened: Option<f64>, action: &mut Option<Action>) {
+    let (rect, response) = ui.allocate_exact_size(vec2(33.0, 36.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, emoji));
+    let hover = if glass::calm() { if response.hovered() { 1.0 } else { 0.0 } } else {
+        ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12)
+    };
+    let painter = ui.painter();
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if hover > 0.0 || response.has_focus() {
+        painter.circle_filled(rect.center(), 15.0, glass::veil((hover * 56.0).max(if response.has_focus() { 24.0 } else { 0.0 }) as u8));
+    }
+    let hover_id = response.id.with("reaction-hover");
+    let now = ui.input(|i| i.time);
+    let active = response.hovered() || response.has_focus();
+    let playback = ui.data_mut(|data| {
+        if active {
+            Some(*data.get_temp_mut_or_insert_with::<f64>(hover_id, || now))
+        } else {
+            data.remove::<f64>(hover_id);
+            None
         }
+    });
+    // Keep an observable entrance even for reaction files whose first frames are still or
+    // not decoded yet. The heart also has a two-beat pulse on selection.
+    let age = playback.or(opened).map(|start| (now - start).max(0.0));
+    let pulse = if document.is_none() && custom_emoji::picker_motion(ui.ctx()) {
+        age.map(|age| reaction_pulse(age, emoji == "❤")).unwrap_or(0.0)
+    } else { 0.0 };
+    let size = 23.0 + hover * 1.5 + pulse * 4.0;
+    let icon = Rect::from_center_size(rect.center(), vec2(size + 6.0, size + 6.0));
+    let painted = match document {
+        Some(document) => custom_emoji::paint_picker_emoji(painter, document, icon),
+        None => custom_emoji::paint_reaction(painter, emoji, icon, opened, playback),
+    };
+    if !painted {
+        painter.text(rect.center(), Align2::CENTER_CENTER, emoji, FontId::proportional(size), ink());
     }
-    if !protected && m.id > 0 && (m.sticker.is_some() || m.photo) && glass::menu_button(ui, Icon::Plus, l!("Додати до набору стікерів", "Add to sticker set")).clicked() {
-        *action = Some(Action::AddToStickerSet(m.id));
+    if response.clicked() {
+        *action = Some(match document {
+            Some(document) => Action::ReactCustom(id, document, emoji.to_owned()),
+            None => Action::React(id, emoji.to_owned()),
+        });
+        ui.close();
     }
-    if !protected && m.id > 0 && m.media.as_ref().is_some_and(|i| i.kind == MediaKind::Gif) && glass::menu_button(ui, Icon::Bookmark, l!("Зберегти GIF", "Save GIF")).clicked() {
-        *action = Some(Action::SaveGif(m.id));
+}
+
+fn reaction_pulse(age: f64, heart: bool) -> f32 {
+    let wave = |at: f64, length: f64| {
+        let t = ((age - at) / length).clamp(0.0, 1.0);
+        ((t * std::f64::consts::PI).sin() * (1.0 - t)) as f32
+    };
+    wave(0.0, 0.23) + if heart { wave(0.20, 0.25) * 0.85 } else { 0.0 }
+}
+
+pub(super) fn message_context_menu(resp: &egui::Response, m: &Msg, chat: Option<&ChatInfo>, action: &mut Option<Action>) {
+    message_popup(resp, |ui, state| {
+        message_menu(ui, state, m, chat, action);
+        if action.is_some() {
+            ui.close();
+        }
+    });
+}
+
+fn message_menu(ui: &mut Ui, state: egui::Id, m: &Msg, chat: Option<&ChatInfo>, action: &mut Option<Action>) {
+    // Protected content: no copying, saving or forwarding.
+    let protected = m.noforwards || chat.is_some_and(|c| c.noforwards);
+    if quick_reaction_menu(ui, state, m.id, action) {
+        return;
     }
-    if !protected && glass::menu_button(ui, Icon::Forward, l!("Переслати", "Forward")).clicked() {
-        *action = Some(Action::Forward(m.id));
-    }
-    if glass::menu_button(ui, Icon::Select, l!("Вибрати", "Select")).clicked() {
-        *action = Some(Action::Pick(m.id));
-    }
-    if m.out && chat.is_some_and(|c| c.kind == ChatKind::Group) && glass::menu_button(ui, Icon::Eye, l!("Хто переглянув", "Seen by")).clicked() {
-        *action = Some(Action::ReadBy(m.id));
-    }
-    if m.out && glass::menu_button(ui, Icon::Trash, l!("Видалити", "Delete")).clicked() {
-        *action = Some(Action::Delete(m.id));
-    }
-    // Other people's messages in groups and channels, as in Telegram Desktop.
-    let public = chat.is_some_and(|c| matches!(c.kind, ChatKind::Group | ChatKind::Channel));
-    if !m.out && m.id > 0 && public && glass::menu_button(ui, Icon::Flag, l!("Поскаржитися", "Report")).clicked() {
-        *action = Some(Action::Report(m.id));
-    }
+    reaction_surface(ui, 14.0, |ui| {
+        if glass::menu_button(ui, Icon::Reply, l!("Відповісти", "Reply")).clicked() {
+            *action = Some(Action::Reply(m.id));
+        }
+        if !protected && !m.text.is_empty() && glass::menu_button(ui, Icon::Copy, l!("Копіювати текст", "Copy text")).clicked() {
+            *action = Some(Action::Copy(m.text.clone()));
+        }
+        if !m.out && m.id > 0 && !m.text.is_empty() && glass::menu_button(ui, Icon::Translate, l!("Перекласти", "Translate")).clicked() {
+            *action = Some(Action::Translate(m.id));
+        }
+        if let Some(c) = chat {
+            chatview::pin_menu(ui, m, c, action);
+        }
+        if !protected && (m.photo || m.file.is_some() || m.media.is_some()) && glass::menu_button(ui, Icon::Download, l!("Завантажити", "Download")).clicked() {
+            *action = Some(Action::Download(m.id));
+        }
+        let plain = !m.photo && m.sticker.is_none() && m.file.is_none() && m.media.is_none();
+        if m.out && m.id > 0 && (plain || super::editmedia::editable_media(m)) && glass::menu_button(ui, Icon::Pencil, l!("Редагувати", "Edit")).clicked() {
+            *action = Some(Action::Edit(m.id));
+        }
+        polls::poll_menu(ui, m, action);
+        if !protected
+            && m.media.as_ref().is_some_and(|i| matches!(i.kind, MediaKind::Video | MediaKind::Gif | MediaKind::Round))
+            && glass::menu_button(ui, Icon::PlayCircle, l!("Відкрити в програвачі", "Open in player")).clicked()
+        {
+            *action = Some(Action::OpenExternal(m.id));
+        }
+        if m.sticker.is_some() && m.id > 0 {
+            if glass::menu_button(ui, Icon::Smile, l!("Переглянути набір", "View sticker set")).clicked() {
+                *action = Some(Action::StickerSet(m.id));
+            }
+            if glass::menu_button(ui, Icon::Star, l!("Додати в обрані", "Add to Favourites")).clicked() {
+                *action = Some(Action::FaveSticker(m.id));
+            }
+        }
+        if !protected && m.id > 0 && (m.sticker.is_some() || m.photo) && glass::menu_button(ui, Icon::Plus, l!("Додати до набору стікерів", "Add to sticker set")).clicked() {
+            *action = Some(Action::AddToStickerSet(m.id));
+        }
+        if !protected && m.id > 0 && m.media.as_ref().is_some_and(|i| i.kind == MediaKind::Gif) && glass::menu_button(ui, Icon::Bookmark, l!("Зберегти GIF", "Save GIF")).clicked() {
+            *action = Some(Action::SaveGif(m.id));
+        }
+        if !protected && glass::menu_button(ui, Icon::Forward, l!("Переслати", "Forward")).clicked() {
+            *action = Some(Action::Forward(m.id));
+        }
+        if glass::menu_button(ui, Icon::Select, l!("Вибрати", "Select")).clicked() {
+            *action = Some(Action::Pick(m.id));
+        }
+        if m.out && chat.is_some_and(|c| c.kind == ChatKind::Group) && glass::menu_button(ui, Icon::Eye, l!("Хто переглянув", "Seen by")).clicked() {
+            *action = Some(Action::ReadBy(m.id));
+        }
+        if m.out && glass::menu_button(ui, Icon::Trash, l!("Видалити", "Delete")).clicked() {
+            *action = Some(Action::Delete(m.id));
+        }
+        // Other people's messages in groups and channels, as in Telegram Desktop.
+        let public = chat.is_some_and(|c| matches!(c.kind, ChatKind::Group | ChatKind::Channel));
+        if !m.out && m.id > 0 && public && glass::menu_button(ui, Icon::Flag, l!("Поскаржитися", "Report")).clicked() {
+            *action = Some(Action::Report(m.id));
+        }
+    });
 }
 
 /// Selection mark next to a message and row highlight.
@@ -163,7 +412,7 @@ pub(super) fn sticker_bubble(ui: &mut Ui, m: &Msg, emoji: &str, tex: Option<&Tex
     if !m.reactions.is_empty() {
         action = reaction_chips(ui, m.id, &m.reactions, r.left(), m.out, r.right());
     }
-    resp.context_menu(|ui| message_menu(ui, m, look.chat, &mut action));
+    message_context_menu(&resp, m, look.chat, &mut action);
     // A click on the sticker opens its set, as in Telegram Desktop.
     let on_sticker = resp.hover_pos().is_some_and(|q| r.contains(q));
     if on_sticker && m.id > 0 {
@@ -182,20 +431,30 @@ pub(super) fn reaction_chips(ui: &mut Ui, id: i32, reactions: &[Reaction], left:
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     let chips: Vec<_> = reactions
         .iter()
-        .map(|r| (r, ui.painter().layout_no_wrap(format!("{} {}", r.emoji, r.count), FontId::proportional(14.0), ink())))
+        .map(|r| {
+            let text = if r.document_id.is_some() { r.count.to_string() } else { format!("{} {}", r.emoji, r.count) };
+            (r, ui.painter().layout_no_wrap(text, FontId::proportional(14.0), ink()))
+        })
         .collect();
-    let total: f32 = chips.iter().map(|(_, g)| g.size().x + 22.0).sum();
+    let total: f32 = chips.iter().map(|(r, g)| g.size().x + 22.0 + if r.document_id.is_some() { 20.0 } else { 0.0 }).sum();
     let mut x = if out { right - total } else { left };
     let mut action = None;
     for (r, g) in chips {
-        let w = g.size().x + 18.0;
+        let reserve = if r.document_id.is_some() { 20.0 } else { 0.0 };
+        let w = g.size().x + 18.0 + reserve;
         let rect = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(w, 28.0));
-        let resp = ui.interact(rect, ui.scope_id().with(("react", id, &r.emoji)), Sense::click());
+        let resp = ui.interact(rect, ui.scope_id().with(("react", id, &r.emoji, r.document_id)), Sense::click());
         let alpha = if r.mine { 190 } else if resp.hovered() { 60 } else { 34 };
         glass::glass(ui.painter(), rect, Glass::tinted(14.0, if r.mine { ACCENT } else { Color32::WHITE }, alpha));
-        ui.painter().galley(rect.center() - g.size() / 2.0, g, ink());
+        ui.painter().galley(rect.center() - g.size() / 2.0 + vec2(reserve / 2.0, 0.0), g, ink());
+        if let Some(document) = r.document_id {
+            custom_emoji::paint_id(ui.painter(), document, Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(18.0, 18.0)));
+        }
         if resp.clicked() {
-            action = Some(Action::React(id, r.emoji.clone()));
+            action = Some(match r.document_id {
+                Some(document) => Action::ReactCustom(id, document, r.emoji.clone()),
+                None => Action::React(id, r.emoji.clone()),
+            });
         }
         x += w + 4.0;
     }
@@ -456,7 +715,7 @@ pub(super) fn album_bubble(ui: &mut Ui, msgs: &[&Msg], texs: &[Option<&TextureHa
     pick_mark(ui, row, look);
     let x = if first.out { row.right() - 10.0 - size.x } else { row.left() + 10.0 + if look.picking { 30.0 } else { 0.0 } };
     let rect = Rect::from_min_size(pos2(x, row.top() + 3.0), size);
-    let g = if first.out { Glass::tinted(18.0, ACCENT, glass::bubble_out_alpha()) } else { Glass::tinted(18.0, glass::bubble_in().0, glass::bubble_in().1) };
+    let g = if first.out { Glass::tinted(18.0, glass::bubble_out(), glass::bubble_out_alpha()) } else { Glass::tinted(18.0, glass::bubble_in().0, glass::bubble_in().1) };
     glass::glass(&p, rect, g.frosted(1.0));
 
     let mut y = rect.top() + 4.0;
@@ -504,27 +763,26 @@ pub(super) fn album_bubble(ui: &mut Ui, msgs: &[&Msg], texs: &[Option<&TextureHa
     if look.picking {
         return resp.clicked().then(|| Action::PickMany(ids.clone())).or(action);
     }
-    resp.context_menu(|ui| {
-        ui.set_min_width(170.0);
-        ui.horizontal(|ui| {
-            for e in emoji::QUICK_REACTIONS.iter().take(6) {
-                if ui.add(egui::Button::new(egui::RichText::new(*e).size(18.0)).frame(false)).clicked() {
-                    action = Some(Action::React(main.id, (*e).to_owned()));
-                }
+    message_popup(&resp, |ui, state| {
+        if quick_reaction_menu(ui, state, main.id, &mut action) {
+            return;
+        }
+        reaction_surface(ui, 14.0, |ui| {
+            if glass::menu_button(ui, Icon::Reply, l!("Відповісти", "Reply")).clicked() {
+                action = Some(Action::Reply(main.id));
+            }
+            if !look.chat.is_some_and(|c| c.noforwards) && !album_protected && glass::menu_button(ui, Icon::Forward, l!("Переслати альбом", "Forward album")).clicked() {
+                action = Some(Action::ForwardMany(ids.clone()));
+            }
+            if glass::menu_button(ui, Icon::Select, l!("Вибрати", "Select")).clicked() {
+                action = Some(Action::PickMany(ids.clone()));
+            }
+            if first.out && glass::menu_button(ui, Icon::Trash, l!("Видалити альбом", "Delete album")).clicked() {
+                action = Some(Action::DeleteMany(ids.clone()));
             }
         });
-        ui.separator();
-        if glass::menu_button(ui, Icon::Reply, l!("Відповісти", "Reply")).clicked() {
-            action = Some(Action::Reply(main.id));
-        }
-        if !look.chat.is_some_and(|c| c.noforwards) && !album_protected && glass::menu_button(ui, Icon::Forward, l!("Переслати альбом", "Forward album")).clicked() {
-            action = Some(Action::ForwardMany(ids.clone()));
-        }
-        if glass::menu_button(ui, Icon::Select, l!("Вибрати", "Select")).clicked() {
-            action = Some(Action::PickMany(ids.clone()));
-        }
-        if first.out && glass::menu_button(ui, Icon::Trash, l!("Видалити альбом", "Delete album")).clicked() {
-            action = Some(Action::DeleteMany(ids.clone()));
+        if action.is_some() {
+            ui.close();
         }
     });
     if resp.clicked()
@@ -735,7 +993,7 @@ pub(super) fn bubble(
     let x = if m.out { row.right() - 10.0 - size.x } else { row.left() + 10.0 + if look.picking { 30.0 } else { 0.0 } };
     let rect = Rect::from_min_size(pos2(x, row.top() + 3.0), size);
     let g = if m.out {
-        Glass::tinted(18.0, ACCENT, glass::bubble_out_alpha()).frosted(1.0)
+        Glass::tinted(18.0, glass::bubble_out(), glass::bubble_out_alpha()).frosted(1.0)
     } else {
         Glass::tinted(18.0, glass::bubble_in().0, glass::bubble_in().1).frosted(1.0)
     };
@@ -868,7 +1126,7 @@ pub(super) fn bubble(
         }
         return action;
     }
-    resp.context_menu(|ui| message_menu(ui, m, look.chat, &mut action));
+    message_context_menu(&resp, m, look.chat, &mut action);
     // Links and spoilers in the text.
     if let (Some(body), Some(origin), Some(pos)) = (&body, body_pos, resp.hover_pos())
         && Rect::from_min_size(origin, body.size()).contains(pos)
@@ -1045,7 +1303,7 @@ pub(super) fn round_bubble(ui: &mut Ui, m: &Msg, tex: Option<&TextureHandle>, lo
     if inside {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp.context_menu(|ui| message_menu(ui, m, look.chat, &mut action));
+    message_context_menu(&resp, m, look.chat, &mut action);
     if resp.double_clicked() {
         return Some(Action::Reply(m.id));
     }

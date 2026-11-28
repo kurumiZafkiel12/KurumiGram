@@ -23,6 +23,7 @@ pub(super) struct Pending {
     attempts: u32,
     next_at: f64,
     in_flight: bool,
+    server_id: Option<i32>,
 }
 
 impl App {
@@ -93,7 +94,7 @@ impl App {
         let q = Queued { key, peer, text, reply_to, silent: opts.silent, ts: ts.as_second(), failed: false, no_webpage: opts.no_webpage, quote, reply_peer, media, effect: opts.effect, send_as: self.send_as_for(peer) };
         let id = self.new_local_id();
         let msg = self.queued_msg(&q, id);
-        self.outbox.push(Pending { q, id, attempts: 0, next_at: 0.0, in_flight: false });
+        self.outbox.push(Pending { q, id, attempts: 0, next_at: 0.0, in_flight: false, server_id: None });
         // Same path as an incoming message: the chat preview and order update too.
         self.on_new_message(msg);
         self.pump_outbox(self.ctx.input(|i| i.time));
@@ -149,13 +150,16 @@ impl App {
             if let Some(h) = self.history.get_mut(&q.peer) {
                 h.push(msg);
             }
-            self.outbox.push(Pending { q, id, attempts: 0, next_at: 0.0, in_flight: false });
+            self.outbox.push(Pending { q, id, attempts: 0, next_at: 0.0, in_flight: false, server_id: None });
         }
     }
 
     /// A fresh history page from the server replaces the list — put the queued bubbles back at the end.
     pub(super) fn keep_outbox(&mut self, peer: PeerId) {
-        let queued: Vec<Msg> = self.outbox.iter().filter(|p| p.q.peer == peer).map(|p| self.queued_msg(&p.q, p.id)).collect();
+        let Some(list) = self.history.get(&peer) else { return };
+        let queued: Vec<Msg> = self.outbox.iter().filter(|p| p.q.peer == peer
+            && !p.server_id.is_some_and(|id| list.iter().any(|m| m.id == id)))
+            .map(|p| self.queued_msg(&p.q, p.id)).collect();
         let Some(list) = self.history.get_mut(&peer) else { return };
         list.retain(|m| m.id >= 0);
         list.extend(queued);
@@ -164,6 +168,21 @@ impl App {
     fn drop_bubble(&mut self, peer: PeerId, id: i32) {
         if let Some(list) = self.history.get_mut(&peer) {
             list.retain(|m| m.id != id);
+        }
+    }
+
+    pub(super) fn outgoing_ack(&mut self, key: i64, id: i32) {
+        let Some(p) = self.outbox.iter_mut().find(|p| p.q.key == key) else { return };
+        p.server_id = Some(id);
+        let (peer, local) = (p.q.peer, p.id);
+        if self.history.get(&peer).is_some_and(|list| list.iter().any(|m| m.id == id)) {
+            self.drop_bubble(peer, local);
+        }
+    }
+
+    pub(super) fn replace_pending_bubble(&mut self, peer: PeerId, server_id: i32) {
+        if let Some(local) = self.outbox.iter().find(|p| p.q.peer == peer && p.server_id == Some(server_id)).map(|p| p.id) {
+            self.drop_bubble(peer, local);
         }
     }
 
@@ -214,6 +233,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{MAX_ATTEMPTS, backoff};
+
+    #[test]
+    fn server_ack_reconciles_pending_in_either_event_order() {
+        use super::super::*;
+        for ack_first in [true, false] {
+            let mut app = App::fresh(egui::Context::default(), Settings::default(), None, mpsc::channel().1);
+            let q = demo::outbox().into_iter().next().expect("demo queued message");
+            app.history.insert(q.peer, Vec::new());
+            app.restore_outbox(vec![q.clone()]);
+            let mut confirmed = q.to_msg(42);
+            confirmed.id = 42;
+            if ack_first {
+                app.outgoing_ack(q.key, confirmed.id);
+                assert_eq!(app.history[&q.peer].len(), 1);
+                app.on_new_message(confirmed);
+            } else {
+                app.on_new_message(confirmed);
+                app.outgoing_ack(q.key, 42);
+            }
+            app.keep_outbox(q.peer);
+            assert_eq!(app.history[&q.peer].iter().map(|m| m.id).collect::<Vec<_>>(), vec![42]);
+            app.queue_sent(q.key, q.peer);
+            assert_eq!(app.history[&q.peer].len(), 1);
+        }
+    }
 
     #[test]
     fn backoff_grows_and_is_capped() {

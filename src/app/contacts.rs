@@ -99,6 +99,8 @@ impl App {
     pub(super) fn contact_form_view(&mut self, ui: &mut Ui) {
         let Some(f) = &mut self.contact_form else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "contact-form-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("contact-form-bg"), Sense::CLICK);
         let by_phone = f.user.is_none();

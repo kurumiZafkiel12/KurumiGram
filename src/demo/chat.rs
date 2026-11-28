@@ -10,6 +10,7 @@ pub(super) fn handle(app: &mut App, cmd: Cmd) {
             let c = |cid: i32, sender: &str, text: &str, reply: Option<i32>| Msg {
                 id: cid,
                 sender: sender.into(),
+                sender_peer: None,
                 text: text.into(),
                 time: format!("10:{:02}", cid % 60),
                 day: l!("Сьогодні", "Today").into(),

@@ -878,8 +878,8 @@ fn reactions_counts_and_unread() {
     let raw = tl::types::Message { out: true, reactions: Some(reactions.into()), ..message(41, peer_chat(FRIENDS), Some(peer_user(ME)), "Зустрічаємось о 7") };
     let m = convert(&deliver(raw), &names());
     let got: Vec<_> = m.reactions.iter().map(|r| (r.emoji.as_str(), r.count, r.mine)).collect();
-    // Custom emoji reactions are not drawn yet.
-    assert_eq!(got, [("👍", 3, true), ("❤", 1, false)]);
+    assert_eq!(got, [("👍", 3, true), ("❤", 1, false), ("◈", 2, false)]);
+    assert_eq!(m.reactions[2].document_id, Some(1));
     assert!(m.reaction_unread);
 }
 

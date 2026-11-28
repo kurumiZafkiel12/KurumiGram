@@ -9,6 +9,37 @@ use grammers_client::session::types::{PeerId, PeerKind, PeerRef};
 use grammers_client::tl;
 
 use super::{AdminRights, Birthday, ChatInfo, ChatRights, Cmd, Ev, ReactionMode, Worker, clock, convert, data_dir, found_chat, local, log_error, peer_title, remember_name};
+
+impl Worker {
+    pub(super) fn load_sender(&self, from: PeerId, message: i32) -> Result<(), String> {
+        let client = self.client()?;
+        let chat = self.peer_ref(from)?;
+        let refs = self.refs.clone();
+        let loader = self.loader.clone();
+        let out = self.out.clone();
+        tokio::spawn(async move {
+            let result = async {
+                let msg = client.get_messages_by_id(chat, &[message]).await.ok()?.into_iter().next()??;
+                let reference = msg.sender_ref().await.ok()??;
+                let sender = match msg.sender() {
+                    Some(sender) => sender.clone(),
+                    None => client.resolve_peer(reference).await.ok()?,
+                };
+                refs.lock().unwrap().insert(reference.id, reference);
+                if let Some(loader) = loader {
+                    loader.avatar(&sender);
+                }
+                Some(found_chat(&sender, String::new()))
+            }.await;
+            if let Some(profile) = result {
+                out.send(Ev::SenderProfile { from, profile });
+            } else {
+                out.send(Ev::Error(l!("Не вдалося відкрити профіль", "Could not open profile").into()));
+            }
+        });
+        Ok(())
+    }
+}
 use crate::i18n::{l, lf, lp};
 
 /// Smallest group whose member list may be hidden (`hidden_members_group_size_min` in the app config).

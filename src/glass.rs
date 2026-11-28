@@ -25,6 +25,16 @@ pub const DANGER: Color32 = Color32::from_rgb(235, 87, 96);
 pub const SUCCESS: Color32 = Color32::from_rgb(46, 166, 98);
 
 static LIGHT: AtomicBool = AtomicBool::new(false);
+static GLASS_TINT: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_tint(tint: Option<[u8; 3]>) {
+    GLASS_TINT.store(tint.map_or(0, |[r, g, b]| u32::from_be_bytes([1, r, g, b])), Ordering::Relaxed);
+}
+
+fn tint() -> Option<Color32> {
+    let [custom, r, g, b] = GLASS_TINT.load(Ordering::Relaxed).to_be_bytes();
+    (custom != 0).then(|| Color32::from_rgb(r, g, b))
+}
 
 /// Switches all colours below to the light theme.
 pub fn set_light(on: bool) {
@@ -100,7 +110,8 @@ pub fn ink_dim() -> Color32 {
 
 /// Tone of dense panels (input field, menus, chips).
 pub fn chrome() -> Color32 {
-    if is_light() { Color32::from_rgb(250, 251, 255) } else { Color32::from_rgb(28, 32, 70) }
+    let base = if is_light() { Color32::from_rgb(250, 251, 255) } else { Color32::from_rgb(28, 32, 70) };
+    tint().map_or(base, |color| mix(base, color, 0.32))
 }
 
 /// Subtle highlight (hover, placeholders): light on dark, dark on light.
@@ -111,7 +122,12 @@ pub fn veil(alpha: u8) -> Color32 {
 
 /// Tone and density of incoming bubbles.
 pub fn bubble_in() -> (Color32, u8) {
-    if is_light() { (Color32::WHITE, 190) } else { (Color32::from_rgb(200, 210, 255), 28) }
+    let (base, alpha) = if is_light() { (Color32::WHITE, 190) } else { (Color32::from_rgb(200, 210, 255), 28) };
+    tint().map_or((base, alpha), |color| (mix(base, color, 0.40), alpha.max(70)))
+}
+
+pub fn bubble_out() -> Color32 {
+    tint().map_or(ACCENT, |color| mix(ACCENT, color, 0.58))
 }
 
 /// Density of the accent tone of outgoing bubbles.
@@ -145,11 +161,12 @@ pub const TAG_COLORS: usize = 7;
 
 /// A chat wallpaper under the messages: content, so no glass of its own. On the GPU it goes into the
 /// background before the blur, so the glass header and field over it refract the wallpaper.
-pub fn wallpaper(p: &Painter, rect: Rect, radius: f32, tex: &egui::TextureHandle, layer: crate::blur::WallLayer) {
+pub fn wallpaper(p: &Painter, tex: &egui::TextureHandle, layer: crate::blur::WallLayer, chat: bool) {
     if gpu() {
-        crate::blur::set_wallpaper(Some(layer));
+        crate::blur::set_wallpaper(layer, chat);
         return;
     }
+    let (rect, radius) = (layer.rect, layer.radius);
     let shape = egui::epaint::RectShape::filled(rect, radius, Color32::WHITE).with_texture(tex.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
     p.add(shape);
     p.rect_filled(rect, radius, layer.veil);
@@ -217,7 +234,10 @@ impl Glass {
     pub fn panel(radius: f32) -> Self {
         // On a light background glass must be denser, otherwise panels blend into it.
         let alpha = if is_light() { 125 } else { 22 };
-        Self { radius, tint: Color32::from_rgba_unmultiplied(255, 255, 255, alpha), shadow: true, shine: 1.0, blur: 1.0 }
+        let tint = tint().map_or_else(|| rgba(Color32::WHITE, alpha), |color| {
+            rgba(mix(Color32::WHITE, color, 0.50), alpha.max(64))
+        });
+        Self { radius, tint, shadow: true, shine: 1.0, blur: 1.0 }
     }
 
     pub fn tinted(radius: f32, rgb: Color32, alpha: u8) -> Self {
@@ -358,8 +378,7 @@ fn edge_normal(rect: Rect, r: f32, p: Pos2) -> Vec2 {
 /// Live background: a dark gradient and slowly drifting coloured blobs.
 pub fn background(p: &Painter, rect: Rect, t: f64) {
     let t = if calm() { 0.0 } else { t };
-    // The chat sets this frame's wallpaper again while it is laid out.
-    crate::blur::set_wallpaper(None);
+    crate::blur::clear_wallpapers();
     if gpu() {
         p.add(crate::blur::background_callback(rect, (t % 100_000.0) as f32, is_light()));
         return;
@@ -726,9 +745,13 @@ pub fn selection_rect(ctx: &egui::Context, edit_id: egui::Id) -> Option<Rect> {
     ctx.data(|d| d.get_temp::<Option<Rect>>(edit_id.with("selection")).flatten())
 }
 
+pub fn text_area_id(ui: &Ui, hint: &str) -> egui::Id {
+    ui.scope_id().with(("edit", hint))
+}
+
 fn area(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, send: egui::Modifiers, misspelled: Option<&[std::ops::Range<usize>]>) -> (Response, bool, Option<usize>) {
     let rich = misspelled.is_some();
-    let edit_id = ui.scope_id().with(("edit", hint));
+    let edit_id = text_area_id(ui, hint);
     let focus = ui.ctx().animate_bool(ui.scope_id().with(("field", hint)), ui.memory(|m| m.has_focus(edit_id)));
     let radius = (rect.height() / 2.0).min(25.0);
     glass(ui.painter(), rect, Glass::tinted(radius, Color32::WHITE, field_alpha(focus)));

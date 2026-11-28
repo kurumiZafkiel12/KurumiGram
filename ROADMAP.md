@@ -24,7 +24,7 @@ Time estimate — [at the end of the file](#time-estimate).
 - ✅ Sign-in by phone and code, two-step verification (2FA), QR-code sign-in (with DC migration)
 - ✅ Log out; session and credential files owner-only (0600)
 - ✅ Active sessions: list, terminate one or all others
-- ✅ Multiple accounts: menu under the name, adding, switching; the other accounts stay connected in the background — their unread counters in the menu, a dot by the name, notifications with the account's name (dialogs refreshed every 5 minutes)
+- ✅ Multiple accounts: add and switch from the menu under the name. The sidebar power button asks for confirmation before signing out. Other accounts stay connected in the background with unread counters and notifications (dialogs refreshed every 5 minutes).
 - ✅ Profile editing in Settings → My Account: first/last name and bio (`account.updateProfile`), username with a live availability check (`account.checkUsername`, `account.updateUsername`), photo from a file, center-cropped (`photos.uploadProfilePhoto`)
 - ✅ Birthday: our own in My Account — day, month, optional year (`account.updateBirthday`), who sees it under Privacy; a user's birthday in their info
 - ✅ A user's personal channel in their info (opens without joining) and their other usernames ("also @…"); our own collectible usernames in "My account": shown or hidden in the profile (`account.toggleUsername`) and their order (`account.reorderUsernames`); video profile photos play in the info panel (`video_sizes`)
@@ -168,7 +168,12 @@ Needs WebRTC and Telegram's protocol: FFI to `tgcalls` (C++) or pure Rust (`webr
 
 ## 11. Privacy and security
 
-KurumiGram adds opt-in, per-account retention of ordinary incoming text from loaded chats or recent live updates, a local edit history, and independent controls for automatic read receipts and typing indicators. Media, protected and expiring messages are outside the archive. Per-chat controls, earlier messages in unopened chats and live service verification remain follow-up work.
+KurumiGram adds opt-in retention of observed text and downloaded media, a local edit history, text/sender/chat filters with exceptions, local fonts, Windows capture protection in streamer mode, and independent controls for chat, typing, story and playback receipts. The media archive has a 20 MiB per-file and 128 MiB per-account limit. Protected and expiring messages are excluded. The emoji picker uses the AyuGram default sprite sheets.
+
+Chat Settings provides a live color picker for glass surfaces and message bubbles.
+
+Windows message notifications now have an application-drawn stack of up to three cards and a native notification toggle.
+
 - ✅ Privacy (phone number, last seen, photo, forwards, calls, voice messages, invites), local passcode
 - ✅ Exceptions in privacy rules: "Always allow" / "Never allow" lists under each rule with people and groups, added through a search picker, removed with ✕; changing the preset keeps them (`inputPrivacyValueAllow/DisallowUsers`, `…ChatParticipants`)
 - ✅ Global settings on the Privacy and Security page: archive and mute new non-contacts (keep unmuted / folder chats archived), hide read time, who can message me (`get/setGlobalPrivacySettings`; other server fields are kept)

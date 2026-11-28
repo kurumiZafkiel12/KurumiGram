@@ -51,6 +51,7 @@ struct SharedList {
 const AVATAR_R: f32 = 42.0;
 
 pub(super) struct InfoPanel {
+    sender: Option<(PeerId, ChatInfo)>,
     peer: PeerId,
     details: Option<ChatDetails>,
     tab: Tab,
@@ -148,8 +149,17 @@ impl App {
             self.info = None;
             return;
         };
+        self.show_info(peer, kind, None);
+    }
+
+    pub(super) fn open_sender_info(&mut self, from: PeerId, profile: ChatInfo) {
+        self.show_info(profile.id, profile.kind, Some((from, profile)));
+    }
+
+    fn show_info(&mut self, peer: PeerId, kind: ChatKind, sender: Option<(PeerId, ChatInfo)>) {
         let tab = if kind == ChatKind::Group { Tab::Members } else { Tab::Shared(SharedKind::Media) };
         self.info = Some(InfoPanel {
+            sender,
             peer,
             details: None,
             tab,
@@ -186,8 +196,9 @@ impl App {
     /// The column follows the open chat, like in Telegram Desktop.
     pub(super) fn sync_info(&mut self) {
         let Some(info) = &self.info else { return };
+        let parent = info.sender.as_ref().map_or(info.peer, |(from, _)| *from);
         match self.selected {
-            Some(p) if p != info.peer => self.open_info(p),
+            Some(p) if p != parent => self.open_info(p),
             None => self.info = None,
             _ => {}
         }
@@ -306,6 +317,7 @@ impl App {
                 self.exhausted.insert(peer, true);
                 if let Some(c) = self.chat_mut(peer) {
                     c.last_text.clear();
+                    c.last_sender = None;
                     c.last_time.clear();
                 }
                 if let Some(info) = self.info.as_mut().filter(|i| i.peer == peer) {
@@ -325,7 +337,7 @@ impl App {
 
     pub(super) fn info_view(&mut self, ui: &mut Ui, rect: Rect) {
         let Some(mut info) = self.info.take() else { return };
-        let Some(chat) = self.chats.iter().find(|c| c.id == info.peer).cloned() else { return };
+        let Some(chat) = info.sender.as_ref().map(|(_, chat)| chat).or_else(|| self.chats.iter().find(|c| c.id == info.peer)).cloned() else { return };
         let now = ui.input(|i| i.time);
         let mut todo = Vec::new();
         glass::glass(ui.painter(), rect, Glass::panel(26.0).with_shadow());
@@ -840,6 +852,8 @@ impl App {
         // Only private chats with a person can be wiped on both sides.
         let can_revoke = kind == ChatKind::User && matches!(what, Confirm::Clear | Confirm::Delete);
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "info-confirm-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("info-confirm-bg"), Sense::CLICK);
         let rect = Rect::from_center_size(screen.center(), vec2(380.0, if can_revoke { 210.0 } else { 180.0 }));

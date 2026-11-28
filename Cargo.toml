@@ -1,6 +1,6 @@
 [package]
 name = "glassgram"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Telegram client with a liquid glass UI"
@@ -64,15 +64,16 @@ spellbook = "0.4"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 tokio = { version = "1.54.1", features = ["full"] }
 
-# Desktop notifications: D-Bus via zbus on Linux (pure Rust), WinRT toasts on Windows, Notification Center on macOS.
-notify-rust = { version = "4.11", default-features = false, features = ["z"] }
-
 # Mini app windows (webview.rs): the system WebView — WebView2 on Windows, WKWebView on macOS,
 # WebKitGTK on Linux. The one exception to "no system dev libraries": Linux builds need
 # libwebkit2gtk-4.1-dev; the Flatpak gets it from the GNOME runtime.
 wry = "0.57"
 tao = "0.37"
 whatlang = "0.18"
+
+# Desktop notifications via D-Bus on Linux and Notification Center on macOS.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+notify-rust = { version = "4.11", default-features = false, features = ["z"] }
 
 # Tray: StatusNotifierItem over D-Bus on Linux, without GTK or other system libraries.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -87,7 +88,8 @@ tray-icon = { version = "0.21", default-features = false }
 # Hiding the window to the tray and bringing it back (its HWND).
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+tauri-winrt-notification = "0.8.1"
 # The unread badge as a taskbar overlay icon (ITaskbarList3 is COM, which windows-sys doesn't wrap).
 # Already in the build via eframe.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

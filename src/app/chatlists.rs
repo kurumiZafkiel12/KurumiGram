@@ -41,6 +41,8 @@ impl App {
     pub(super) fn chatlist_view(&mut self, ui: &mut Ui) {
         let Some(b) = &mut self.chatlist_box else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "chatlist-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("chatlist-bg"), Sense::CLICK);
         let h = (150.0 + b.list.chats.len() as f32 * 50.0).clamp(240.0, (screen.height() - 60.0).min(600.0));

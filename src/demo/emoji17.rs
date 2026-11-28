@@ -8,6 +8,7 @@ pub(super) fn messages(base: Msg) -> Vec<Msg> {
         text: text.into(),
         out,
         sender: if out { String::new() } else { base.sender.clone() },
+        sender_peer: None,
         sender_color: if out { None } else { base.sender_color },
         ..base.clone()
     };

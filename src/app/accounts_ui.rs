@@ -96,7 +96,7 @@ impl App {
                 let _ = handle.tx.send(Cmd::ReloadDialogs);
             }
         }
-        if !self.settings.notifications {
+        if !self.settings.notifications || self.settings.streamer_mode {
             return;
         }
         for (id, chat, m) in notes {
@@ -107,6 +107,11 @@ impl App {
             }
             let account = self.accounts.list.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
             let title = if chat.is_empty() { account } else { format!("{account} · {chat}") };
+            #[cfg(windows)]
+            if self.can_draw_alert_card() {
+                self.queue_alert_card(id, m.peer, &title, &m.sender, &quote(&m));
+                continue;
+            }
             let body = if m.sender.is_empty() { quote(&m) } else { format!("{}: {}", m.sender, quote(&m)) };
             // Even with the window focused: this account isn't the one on screen.
             notify(&title, &body);
@@ -120,19 +125,39 @@ impl App {
 
     /// Switch to another account: stop the backend and start from a fresh state.
     pub(super) fn switch_account(&mut self, id: u32) {
+        let from_chooser = matches!(self.screen, Screen::Login(Step::Accounts));
+        self.accounts.active = id;
+        self.accounts.choose_on_start = false;
+        self.reset_account_view(true);
+        self.login.return_to_chooser = from_chooser;
+    }
+
+    pub(super) fn show_account_chooser(&mut self) {
+        self.accounts.choose_on_start = true;
+        self.reset_account_view(false);
+    }
+
+    fn reset_account_view(&mut self, connect: bool) {
         self.close_web_apps();
         self.save_chats();
         self.send(Cmd::Shutdown);
         self.stop_background();
-        self.accounts.active = id;
         self.accounts.save();
         let tray = self.tray.take();
         let tray_rx = std::mem::replace(&mut self.tray_rx, mpsc::channel().1);
         let mut next = Self::fresh(self.ctx.clone(), self.settings.clone(), tray, tray_rx);
+        #[cfg(target_os = "windows")]
+        {
+            next.capture_protection = self.capture_protection;
+        }
         // The passcode was already entered in this run, so don't lock the other account.
         next.lock.on = false;
-        next.start_backend();
-        next.start_background();
+        if connect {
+            next.start_backend();
+            next.start_background();
+        } else {
+            next.screen = Screen::Login(Step::Accounts);
+        }
         *self = next;
     }
 

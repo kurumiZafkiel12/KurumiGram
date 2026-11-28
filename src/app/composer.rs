@@ -242,8 +242,23 @@ impl App {
         }
     }
 
-    /// Ctrl+V with an image or copied files sends them instead of pasting text.
-    pub(super) fn paste_files(&mut self, ui: &mut Ui, peer: PeerId) {
+    /// Image and file pastes open the usual attachment preview.
+    pub(super) fn paste_files(&mut self, ui: &mut Ui, peer: PeerId, field: egui::Id) {
+        if !ui.memory(|m| m.has_focus(field)) {
+            return;
+        }
+        let image = ui.input(|i| i.events.iter().find_map(|event| match event {
+            egui::Event::PasteImage(image) => Some(image.clone()),
+            _ => None,
+        }));
+        if let Some(image) = image {
+            let bytes = image.pixels.iter().flat_map(|pixel| pixel.to_srgba_unmultiplied()).collect();
+            if let Some(path) = save_clipboard_image(image.size, bytes) {
+                ui.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::PasteImage(_))));
+                self.send_files(peer, vec![path], false);
+                return;
+            }
+        }
         let pasted = ui.input(|i| {
             i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
                 || (i.modifiers.command && i.key_pressed(Key::V))
@@ -255,7 +270,7 @@ impl App {
         let files: Vec<PathBuf> = match clip.get().file_list() {
             Ok(list) if !list.is_empty() => list,
             _ => match clip.get_image() {
-                Ok(img) => save_clipboard_image(&img).into_iter().collect(),
+                Ok(img) => save_clipboard_image([img.width, img.height], img.bytes.into_owned()).into_iter().collect(),
                 Err(_) => return,
             },
         };

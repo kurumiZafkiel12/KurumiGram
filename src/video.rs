@@ -12,6 +12,21 @@ use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 
 const FPS: f64 = 30.0;
 
+/// Telegram's VP9 emoji use a separate alpha plane, which the libvpx decoder preserves.
+pub fn emoji_frames(path: &std::path::Path, side: usize, limit: usize) -> Vec<Vec<u8>> {
+    let filters = format!("fps=30,scale={side}:{side}:force_original_aspect_ratio=decrease,format=rgba,pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=black@0");
+    let output = crate::platform::tool("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-c:v", "libvpx-vp9", "-i"])
+        .arg(path)
+        .args(["-vf", &filters, "-frames:v", &limit.to_string(), "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+        .stdin(Stdio::null())
+        .output();
+    match output {
+        Ok(output) if output.status.success() => output.stdout.chunks_exact(side * side * 4).map(<[u8]>::to_vec).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// What to decode and how.
 pub struct Spec {
     pub path: PathBuf,

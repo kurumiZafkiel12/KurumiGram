@@ -253,6 +253,8 @@ impl App {
         }
         let mut act = None;
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "story-post-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("story-post-bg"), Sense::click());
         let rect = Rect::from_center_size(screen.center(), vec2(screen.width().min(720.0) - 20.0, (screen.height() - 60.0).min(620.0)));

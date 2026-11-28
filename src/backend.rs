@@ -220,7 +220,7 @@ pub enum Cmd {
     Delete { peer: PeerId, ids: Vec<i32> },
     LoadFullPhoto { peer: PeerId, id: i32 },
     /// Set a reaction (`None` removes ours).
-    React { peer: PeerId, id: i32, emoji: Option<String> },
+    React { peer: PeerId, id: i32, reaction: Option<ReactionChoice> },
     Vote { peer: PeerId, id: i32, options: Vec<Vec<u8>> },
     LoadScheduled(PeerId),
     SendScheduledNow { peer: PeerId, ids: Vec<i32> },
@@ -519,6 +519,9 @@ pub enum Cmd {
     LoadEmojiKeywords(String),
     /// Pictures of custom emoji by document id; they come as `ImgKey::Emoji`.
     LoadCustomEmoji(Vec<i64>),
+    LoadMoreReactions,
+    LoadEmojiReactionPack { id: i64, access_hash: i64 },
+    LoadSender { from: PeerId, message: i32 },
     /// Message effects for the send menu and received messages (`messages.getAvailableEffects`),
     /// then each one's animation file.
     LoadEffects,
@@ -782,6 +785,13 @@ pub enum Ev {
     Image { key: ImgKey, image: ColorImage },
     /// The `.tgs` file of an animated custom emoji, played in text once its still picture is shown.
     CustomEmojiFile { id: i64, path: std::path::PathBuf },
+    AvatarFile { peer: PeerId, path: std::path::PathBuf },
+    ReactionArtwork { artwork: Vec<ReactionArtwork>, expanded: bool },
+    ReactionTabs { recent: Vec<ReactionChoice> },
+    ReactionUsed(ReactionChoice),
+    ReactionPacks(Vec<ReactionPack>),
+    ReactionPackLoaded { id: i64, items: Option<Vec<ReactionChoice>> },
+    SenderProfile { from: PeerId, profile: ChatInfo },
     /// Message effects that can be sent and shown.
     Effects(Vec<Effect>),
     /// The `.tgs` animation of a message effect, played over its message.
@@ -1070,6 +1080,8 @@ pub enum Ev {
     Outbox(Vec<Queued>),
     /// Queued message sent: the real one has already arrived as `NewMsg`.
     QueueSent { key: i64, peer: PeerId },
+    /// Telegram mapped a send request's random id to a server message id.
+    OutgoingAck { key: i64, id: i32 },
     /// Not sent; `retry` means a network error worth another attempt.
     QueueFailed { key: i64, error: String, retry: bool },
     Contacts(Vec<ChatInfo>),
@@ -1236,10 +1248,11 @@ struct Worker {
     api_id: i32,
     api_hash: String,
     login_token: Option<login::CodeToken>,
-    password_token: Option<PasswordToken>,
+    password_pending: bool,
     authorized: Arc<Notify>,
     login_update: Arc<Notify>,
     qr_task: Option<JoinHandle<()>>,
+    update_task: Option<JoinHandle<()>>,
     refs: Refs,
     names: Names,
     docs: HashMap<i64, tl::types::Document>,
@@ -1266,10 +1279,11 @@ impl Worker {
             api_id: 0,
             api_hash: String::new(),
             login_token: None,
-            password_token: None,
+            password_pending: false,
             authorized: Arc::new(Notify::new()),
             login_update: Arc::new(Notify::new()),
             qr_task: None,
+            update_task: None,
             refs: Arc::default(),
             names: Arc::default(),
             docs: HashMap::new(),
@@ -1462,6 +1476,13 @@ impl Worker {
             cmd @ Cmd::Report { .. } => self.report_cmd(cmd).await,
             cmd @ Cmd::LoadEmojiKeywords(_) => self.emoji_keywords_cmd(cmd).await,
             cmd @ Cmd::LoadCustomEmoji(_) => self.custom_emoji_cmd(cmd).await,
+            Cmd::LoadMoreReactions => {
+                self.load_reaction_artwork(true);
+                self.load_reaction_tabs();
+                Ok(())
+            }
+            Cmd::LoadEmojiReactionPack { id, access_hash } => self.load_emoji_reaction_pack(id, access_hash),
+            Cmd::LoadSender { from, message } => self.load_sender(from, message),
             Cmd::LoadEffects => self.effects_cmd().await,
             cmd @ (Cmd::LoadPeerColors | Cmd::LoadEmojiStatuses | Cmd::SetNameColor { .. } | Cmd::SetEmojiStatus(_)) => self.namecolor_cmd(cmd).await,
             Cmd::LoadSimilarChannels(peer) => self.load_similar(peer).await,
@@ -1519,10 +1540,25 @@ impl Worker {
         if let Some(dir) = self.session_path.parent() {
             make_private(dir);
         }
-        // Chats from the previous run, right away, while connecting (or with no connection at all).
-        if let Some(c) = &self.out.cache {
+        let params = grammers_client::sender::ConnectionParams {
+            proxy_url: proxy::connection_url(&session).await,
+            // Otherwise Active Sessions shows the grammers version as ours.
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            ..Default::default()
+        };
+        let SenderPool { runner, updates, handle } = SenderPool::with_configuration(Arc::clone(&session), api_id, params);
+        let client = Client::new(handle.clone());
+        tokio::spawn(runner.run());
+        let old_home = session.home_dc_id().map_err(|e| e.to_string())?;
+        let authorization = self.restore_authorization(&client, &session).await;
+        let home = session.home_dc_id().map_err(|e| e.to_string())?;
+        if home != old_home {
+            // Reopen the promoted connection so the sender pool forwards its updates.
+            handle.disconnect_from_dc(home);
+        }
+        if !matches!(authorization, Ok(false)) && let Some(c) = &self.out.cache {
             let start = c.start().await;
-            if !start.chats.is_empty() {
+            if !start.me.is_empty() && !start.chats.is_empty() {
                 self.refs.lock().unwrap().extend(start.refs.iter().map(|r| (r.id, *r)));
                 self.out.replay(Ev::LoggedIn(start.me));
                 self.out.replay(Ev::Dialogs(start.chats));
@@ -1533,15 +1569,7 @@ impl Worker {
                 self.out.replay(Ev::Outbox(queued));
             }
         }
-        let params = grammers_client::sender::ConnectionParams {
-            proxy_url: proxy::connection_url(&session).await,
-            // Otherwise Active Sessions shows the grammers version as ours.
-            app_version: env!("CARGO_PKG_VERSION").to_owned(),
-            ..Default::default()
-        };
-        let SenderPool { runner, updates, handle } = SenderPool::with_configuration(Arc::clone(&session), api_id, params);
-        let client = Client::new(handle);
-        tokio::spawn(runner.run());
+        let authorized = authorization?;
 
         self.authorized = Arc::new(Notify::new());
         self.login_update = Arc::new(Notify::new());
@@ -1554,7 +1582,7 @@ impl Worker {
         };
         // Defaults are per account: fetch them again for this connection.
         self.notifs = Arc::default();
-        tokio::spawn(update_loop(
+        self.update_task = Some(tokio::spawn(update_loop(
             client.clone(),
             updates,
             self.authorized.clone(),
@@ -1564,12 +1592,8 @@ impl Worker {
             self.names.clone(),
             self.notifs.clone(),
             loader.clone(),
-        ));
+        )));
 
-        let authorized = client
-            .is_authorized()
-            .await
-            .map_err(|e| lf!("Не вдалося підключитися: {e}", "Could not connect: {e}"))?;
         save_credentials(api_id, &api_hash);
         self.api_id = api_id;
         self.api_hash = api_hash;
@@ -1628,12 +1652,13 @@ impl Worker {
     async fn after_login(&mut self) -> Result<(), String> {
         self.stop_qr();
         let client = self.client()?;
+        let name = client.get_me().await.map_err(|e| lf!("Не вдалося підключитися: {e}", "Could not connect: {e}"))?.full_name();
         self.authorized.notify_one();
-        let name = client.get_me().await.map(|u| u.full_name()).unwrap_or_default();
         if let Some(c) = &self.out.cache {
             c.me(name.clone());
         }
         self.out.send(Ev::LoggedIn(name));
+        self.load_reaction_artwork(false);
         self.load_dialogs().await
     }
 
@@ -1739,25 +1764,29 @@ impl Worker {
                 _ => (0, 0),
             };
             self.names.lock().unwrap().insert(peer.id(), peer_title(peer));
-            let (last_text, last_time, last_ts) = match &d.last_message {
+            let (last_text, last_sender, last_time, last_ts) = match &d.last_message {
                 Some(m) => {
                     let mut text = preview_text(m);
+                    let mut last_sender = None;
                     if m.outgoing() {
                         text = lf!("Ви: {text}", "You: {text}");
-                    } else if !matches!(peer, Peer::User(_) | Peer::Channel(_))
+                    } else if matches!(peer_kind(peer), ChatKind::Group | ChatKind::Channel)
                         && let Some(s) = m.sender()
+                        && s.id() != peer.id()
                     {
-                        text = format!("{}: {text}", short_name(s));
+                        last_sender = Some(PreviewSender { name: peer_title(s), peer: Some(s.id()) });
+                        peers.push(s.clone());
                     }
-                    (text, short_time(m.date()), m.date().as_second())
+                    (text, last_sender, short_time(m.date()), m.date().as_second())
                 }
-                None => (String::new(), String::new(), 0),
+                None => (String::new(), None, String::new(), 0),
             };
             chats.push(ChatInfo {
                 id: peer.id(),
                 title: peer_title(peer),
                 kind: peer_kind(peer),
                 last_text,
+                last_sender,
                 last_time,
                 last_ts,
                 unread,

@@ -238,9 +238,8 @@ impl App {
         if glass::is_light() { t.light.or(t.dark) } else { t.dark.or(t.light) }
     }
 
-    /// The chat's own wallpaper, else its theme's, else the global one.
-    fn chat_wall_spec(&mut self, peer: Option<PeerId>) -> WallSpec {
-        let Some(peer) = peer else { return self.settings.wallpaper.clone() };
+    /// The chat's own wallpaper, else its theme's.
+    fn chat_wall_spec(&mut self, peer: PeerId) -> Option<WallSpec> {
         let kind = self.chats.iter().find(|c| c.id == peer).map(|c| c.kind);
         if kind.is_some_and(|k| k != ChatKind::Saved) && self.wallpapers.asked.insert(peer) {
             self.send(Cmd::LoadChatWallPaper(peer));
@@ -248,32 +247,39 @@ impl App {
         let look = self.wallpapers.chats.get(&peer);
         let wall = look.and_then(|l| l.wall.clone());
         let theme = look.and_then(|l| l.theme.clone());
-        if let Some(w) = wall.or_else(|| theme.and_then(|t| self.theme_wall(&t))) {
-            return self.wall_spec(&w);
-        }
-        self.settings.wallpaper.clone()
+        wall.or_else(|| theme.and_then(|t| self.theme_wall(&t))).map(|w| self.wall_spec(&w))
     }
 
-    /// The background under a chat (or the empty chat area): content, below everything else in it.
-    pub(super) fn wallpaper_bg(&mut self, ui: &mut Ui, peer: Option<PeerId>, rect: Rect) {
+    pub(super) fn window_wallpaper(&mut self, ui: &Ui) {
+        self.wallpaper_bg(ui, ui.max_rect(), self.settings.wallpaper.clone(), false);
+    }
+
+    pub(super) fn chat_wallpaper(&mut self, ui: &Ui, rect: Rect) {
+        if let Some(spec) = self.selected.and_then(|peer| self.chat_wall_spec(peer)) {
+            self.wallpaper_bg(ui, rect, spec, true);
+        }
+    }
+
+    fn wallpaper_bg(&mut self, ui: &Ui, rect: Rect, spec: WallSpec, chat: bool) {
         let now = ui.input(|i| i.time);
         self.wallpapers.poll(&self.ctx, now);
-        let spec = self.chat_wall_spec(peer);
         if spec == WallSpec::Live {
             return;
         }
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp) as u32, (rect.height() * ppp) as u32];
         let ctx = self.ctx.clone();
+        let slot = |spec: &WallSpec| format!("{}|{}", spec.code(), if chat { "chat" } else { "window" });
         // A pattern still downloading shows its fill meanwhile.
         let take = |d: &Drawn| (d.tex.clone(), d.image.clone(), d.id, d.lum);
-        let shown = match self.wallpapers.drawn_for(&ctx, spec.code(), &spec, size, now) {
+        let shown = match self.wallpapers.drawn_for(&ctx, slot(&spec), &spec, size, now) {
             Some(d) => Some(take(d)),
-            None => spec.fill().filter(|f| *f != spec).and_then(|f| self.wallpapers.drawn_for(&ctx, f.code(), &f, size, now).map(take)),
+            None => spec.fill().filter(|f| *f != spec).and_then(|f| self.wallpapers.drawn_for(&ctx, slot(&f), &f, size, now).map(take)),
         };
         if let Some((tex, image, id, lum)) = shown {
             let veil = glass::wallpaper_veil(lum);
-            glass::wallpaper(ui.painter(), rect, RADIUS, &tex, crate::blur::WallLayer { rect, radius: RADIUS, image, id, veil });
+            let radius = if chat { RADIUS } else { 0.0 };
+            glass::wallpaper(ui.painter(), &tex, crate::blur::WallLayer { rect, radius, image, id, veil }, chat);
         }
     }
 
@@ -472,6 +478,8 @@ impl App {
     pub(super) fn wallpaper_picker_view(&mut self, ui: &mut Ui) {
         let Some(peer) = self.wallpapers.picker else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "wall-picker-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("wall-picker-bg"), Sense::CLICK);
         let rect = Rect::from_center_size(screen.center(), vec2(screen.width().min(560.0) - 20.0, (screen.height() - 60.0).min(620.0)));

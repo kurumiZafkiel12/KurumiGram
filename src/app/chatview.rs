@@ -136,8 +136,17 @@ fn badge(p: &egui::Painter, ui: &Ui, center_top: egui::Pos2, n: usize) {
 impl App {
     /// Adds or takes back our reaction at once; the server hears about it after.
     pub(super) fn react(&mut self, peer: PeerId, id: i32, emoji: String) {
+        self.react_choice(peer, id, backend::ReactionChoice::Standard(emoji));
+    }
+
+    pub(super) fn react_choice(&mut self, peer: PeerId, id: i32, reaction: backend::ReactionChoice) {
         let Some(m) = self.find_mut(peer, id) else { return };
-        let was_mine = m.reactions.iter().any(|r| r.mine && r.emoji == emoji);
+        let (emoji, document_id) = match &reaction {
+            backend::ReactionChoice::Standard(emoji) => (emoji, None),
+            backend::ReactionChoice::Custom { id, alt } => (alt, Some(*id)),
+        };
+        let same = |r: &Reaction| r.document_id == document_id && (document_id.is_some() || r.emoji.trim_end_matches('\u{fe0f}') == emoji.trim_end_matches('\u{fe0f}'));
+        let was_mine = m.reactions.iter().any(|r| r.mine && same(r));
         // Without Premium, one reaction per message: remove the previous one.
         for r in &mut m.reactions {
             if r.mine {
@@ -146,16 +155,16 @@ impl App {
             }
         }
         if !was_mine {
-            match m.reactions.iter_mut().find(|r| r.emoji == emoji) {
+            match m.reactions.iter_mut().find(|r| same(r)) {
                 Some(r) => {
                     r.mine = true;
                     r.count += 1;
                 }
-                None => m.reactions.push(Reaction { emoji: emoji.clone(), count: 1, mine: true }),
+                None => m.reactions.push(Reaction { emoji: emoji.clone(), document_id, count: 1, mine: true }),
             }
         }
         m.reactions.retain(|r| r.count > 0);
-        self.send(Cmd::React { peer, id, emoji: (!was_mine).then_some(emoji) });
+        self.send(Cmd::React { peer, id, reaction: (!was_mine).then_some(reaction) });
     }
 
     /// Chat info for the demo backend (mention counters and such).

@@ -262,6 +262,7 @@ pub(super) fn convert(m: &Message, names: &Names) -> Msg {
         peer: m.peer_id(),
         out: m.outgoing(),
         sender: m.sender().map(peer_title).unwrap_or_default(),
+        sender_peer: m.sender_id(),
         sender_color: m.sender().map(namecolor::name_color),
         text,
         time: clock(m.date()),
@@ -269,7 +270,12 @@ pub(super) fn convert(m: &Message, names: &Names) -> Msg {
         day: day(m.date()),
         edited: m.edit_date().is_some(),
         archivable: matches!(&m.raw, tl::enums::Message::Message(x)
-            if x.ttl_period.is_none() && !x.noforwards && x.media.is_none()),
+            if x.ttl_period.is_none() && !x.noforwards && match &x.media {
+                None => true,
+                Some(tl::enums::MessageMedia::Photo(photo)) => photo.ttl_seconds.is_none(),
+                Some(tl::enums::MessageMedia::Document(doc)) => doc.ttl_seconds.is_none(),
+                _ => false,
+            }),
         local_deleted: false,
         reply_to: m.reply_to_message_id(),
         reply_quote: reply_header(m).filter(|h| h.quote).and_then(|h| h.quote_text.clone()).filter(|t| !t.is_empty()),
@@ -396,6 +402,7 @@ pub(super) fn found_chat(peer: &Peer, last_text: String) -> ChatInfo {
         title: peer_title(peer),
         kind: peer_kind(peer),
         last_text,
+        last_sender: None,
         last_time: String::new(),
         last_ts: 0,
         unread: 0,
@@ -575,7 +582,8 @@ pub(super) fn reactions(r: &tl::enums::MessageReactions) -> Vec<Reaction> {
     r.results
         .iter()
         .filter_map(|tl::enums::ReactionCount::Count(c)| match &c.reaction {
-            tl::enums::Reaction::Emoji(e) => Some(Reaction { emoji: e.emoticon.clone(), count: c.count, mine: c.chosen_order.is_some() }),
+            tl::enums::Reaction::Emoji(e) => Some(Reaction { emoji: e.emoticon.clone(), document_id: None, count: c.count, mine: c.chosen_order.is_some() }),
+            tl::enums::Reaction::CustomEmoji(e) => Some(Reaction { emoji: "◈".into(), document_id: Some(e.document_id), count: c.count, mine: c.chosen_order.is_some() }),
             _ => None,
         })
         .collect()

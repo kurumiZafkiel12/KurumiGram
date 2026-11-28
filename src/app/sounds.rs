@@ -1,7 +1,6 @@
 //! Notification sounds, as in Telegram Desktop: "Play sound" in Settings → Notifications, the
 //! account's saved ringtones (listen, add, delete), reaction notifications, and a chat's own
-//! sound in its notification menu. The default sound is synthesised here, so no audio asset of
-//! someone else's ships with the app.
+//! sound in its notification menu.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -59,51 +58,15 @@ fn from_label(f: ReactFrom) -> &'static str {
     }
 }
 
-/// A short two-note chime as 16-bit mono WAV.
-fn chime() -> Vec<u8> {
-    const RATE: u32 = 22050;
-    let notes = [(0.0, 1046.5), (0.09, 1568.0)];
-    let n = (RATE as f32 * 0.65) as usize;
-    let mut pcm = Vec::with_capacity(n * 2);
-    for i in 0..n {
-        let t = i as f32 / RATE as f32;
-        let mut v = 0.0;
-        for (start, f) in notes {
-            let dt = t - start;
-            if dt < 0.0 {
-                continue;
-            }
-            // A 5 ms attack avoids a click, the exponential tail sounds like a bell.
-            let env = (dt / 0.005).min(1.0) * (-dt * 9.0).exp();
-            let w = std::f32::consts::TAU * f * dt;
-            v += env * (w.sin() + 0.2 * (2.0 * w).sin());
-        }
-        pcm.extend_from_slice(&((v * 0.3).clamp(-1.0, 1.0) * i16::MAX as f32).to_le_bytes());
-    }
-    let mut wav = Vec::with_capacity(44 + pcm.len());
-    let data = pcm.len() as u32;
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&RATE.to_le_bytes());
-    wav.extend_from_slice(&(RATE * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data.to_le_bytes());
-    wav.extend_from_slice(&pcm);
-    wav
-}
+/// Telegram Desktop's default incoming message sound (GPL-3.0).
+/// Source: Telegram/Resources/sounds/msg_incoming.mp3, blob 97a035320c074b41b125e99457ec68a8401432db.
+const TELEGRAM_INCOMING: &[u8] = include_bytes!("../../assets/sounds/telegram-incoming.mp3");
 
-/// The default sound's file, written on first use.
 fn default_sound() -> Option<PathBuf> {
-    let path = backend::data_dir().join("sounds").join("default.wav");
+    let path = backend::data_dir().join("sounds").join("telegram-incoming.mp3");
     if !path.exists() {
         std::fs::create_dir_all(path.parent()?).ok()?;
-        std::fs::write(&path, chime()).ok()?;
+        std::fs::write(&path, TELEGRAM_INCOMING).ok()?;
     }
     Some(path)
 }
@@ -315,10 +278,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn chime_is_valid_wav() {
-        let w = super::chime();
-        assert_eq!(&w[..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes([w[4], w[5], w[6], w[7]]) as usize, w.len() - 8);
-        assert_eq!(u32::from_le_bytes([w[40], w[41], w[42], w[43]]) as usize, w.len() - 44);
+    fn telegram_chime_contains_mpeg_frames() {
+        let bytes = super::TELEGRAM_INCOMING;
+        assert_eq!(bytes.len(), 34_480);
+        assert_eq!(&bytes[..2], &[0xff, 0xfb]);
     }
 }

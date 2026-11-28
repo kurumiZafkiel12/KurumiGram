@@ -148,6 +148,10 @@ pub struct Settings {
     pub folders_side: bool,
     /// Message text size in points (one of `TEXT_SIZES`).
     pub text_size: f32,
+    pub custom_font: String,
+    pub glass_tint: Option<[u8; 3]>,
+    pub streamer_mode: bool,
+    pub system_message_notifications: bool,
     /// Send with Ctrl+Enter (Cmd+Enter on macOS); Enter then breaks the line.
     pub ctrl_enter: bool,
     /// Video stickers play over and over; off — once each time they come into view.
@@ -176,7 +180,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: Theme::System, lang: crate::i18n::Lang::System, scale: 1.0, notifications: true, sound: true, autoplay: true, proxy: String::new(), proxies: Vec::new(), passcode: String::new(), lock_minutes: 0, camera: String::new(), folders_side: false, text_size: 15.0, ctrl_enter: false, loop_stickers: true, suggest_stickers: true, density: Density::Standard, cache_limit_gb: 0, autodl: AutoDownload::default(), reduce_transparency: false, increase_contrast: false, reduce_motion: false, wallpaper: crate::wallpaper::Spec::Live, skip_translate: Vec::new(), spellcheck: true, spell_langs: None }
+        Self { theme: Theme::System, lang: crate::i18n::Lang::System, scale: 1.0, notifications: true, sound: true, autoplay: true, proxy: String::new(), proxies: Vec::new(), passcode: String::new(), lock_minutes: 0, camera: String::new(), folders_side: false, text_size: 15.0, custom_font: String::new(), glass_tint: None, streamer_mode: false, system_message_notifications: false, ctrl_enter: false, loop_stickers: true, suggest_stickers: true, density: Density::Standard, cache_limit_gb: 0, autodl: AutoDownload::default(), reduce_transparency: false, increase_contrast: false, reduce_motion: false, wallpaper: crate::wallpaper::Spec::Live, skip_translate: Vec::new(), spellcheck: true, spell_langs: None }
     }
 }
 
@@ -212,6 +216,13 @@ impl Settings {
                 "camera" => s.camera = v.to_owned(),
                 "lock_minutes" => s.lock_minutes = v.parse().unwrap_or(0),
                 "folders_side" => s.folders_side = flag,
+                "custom_font" => s.custom_font = v.to_owned(),
+                "glass_tint" => s.glass_tint = u32::from_str_radix(v, 16).ok().filter(|n| *n <= 0xffffff).map(|n| {
+                    let [_, r, g, b] = n.to_be_bytes();
+                    [r, g, b]
+                }),
+                "streamer_mode" => s.streamer_mode = v == "1",
+                "system_message_notifications" => s.system_message_notifications = v == "1",
                 "text_size" => s.text_size = v.parse().ok().filter(|v| TEXT_SIZES.contains(v)).unwrap_or(15.0),
                 "ctrl_enter" => s.ctrl_enter = flag,
                 "loop_stickers" => s.loop_stickers = flag,
@@ -247,7 +258,7 @@ impl Settings {
         let _ = std::fs::create_dir_all(&dir);
         let b = |v: bool| if v { "1" } else { "0" };
         let text = format!(
-            "lang={}\ntheme={}\nscale={}\nnotifications={}\nautoplay={}\nproxy={}\npasscode={}\nlock_minutes={}\ncamera={}\nfolders_side={}\ntext_size={}\nctrl_enter={}\nloop_stickers={}\nsuggest_stickers={}\ndensity={}\ncache_limit_gb={}\nautodl={}\nreduce_transparency={}\nincrease_contrast={}\nreduce_motion={}\nwallpaper={}\nsound={}\nproxies={}\nskip_translate={}\nspellcheck={}\n{}",
+            "lang={}\ntheme={}\nscale={}\nnotifications={}\nautoplay={}\nproxy={}\npasscode={}\nlock_minutes={}\ncamera={}\nfolders_side={}\ntext_size={}\nctrl_enter={}\nloop_stickers={}\nsuggest_stickers={}\ndensity={}\ncache_limit_gb={}\nautodl={}\nreduce_transparency={}\nincrease_contrast={}\nreduce_motion={}\nwallpaper={}\nsound={}\nproxies={}\nskip_translate={}\nspellcheck={}\ncustom_font={}\nglass_tint={}\nstreamer_mode={}\nsystem_message_notifications={}\n{}",
             self.lang.code(),
             match self.theme {
                 Theme::System => "system",
@@ -277,6 +288,10 @@ impl Settings {
             self.proxies.join(" "),
             self.skip_translate.join(" "),
             b(self.spellcheck),
+            self.custom_font.replace(['\r', '\n'], ""),
+            self.glass_tint.map(|[r, g, b]| format!("{r:02x}{g:02x}{b:02x}")).unwrap_or_default(),
+            b(self.streamer_mode),
+            b(self.system_message_notifications),
             self.spell_langs.as_ref().map(|l| format!("spell_langs={}\n", l.join(" "))).unwrap_or_default()
         );
         // Holds the local passcode hash, so owner-only.

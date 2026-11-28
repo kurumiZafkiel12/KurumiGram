@@ -146,6 +146,8 @@ impl App {
     pub(super) fn boosts_view(&mut self, ui: &mut Ui) {
         let Some(b) = &self.boosts.open else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "boosts-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("boosts-bg"), Sense::click());
         let h = match b.page {

@@ -87,11 +87,15 @@ pub struct WallLayer {
     pub veil: egui::Color32,
 }
 
-/// This frame's wallpaper: set while the UI is laid out, read when the frame is rendered.
-static WALL: Mutex<Option<WallLayer>> = Mutex::new(None);
+/// This frame's window and chat wallpapers, composited in that order.
+static WALLS: Mutex<[Option<WallLayer>; 2]> = Mutex::new([None, None]);
 
-pub fn set_wallpaper(layer: Option<WallLayer>) {
-    *WALL.lock().unwrap_or_else(|e| e.into_inner()) = layer;
+pub fn clear_wallpapers() {
+    *WALLS.lock().unwrap_or_else(|e| e.into_inner()) = [None, None];
+}
+
+pub fn set_wallpaper(layer: WallLayer, chat: bool) {
+    WALLS.lock().unwrap_or_else(|e| e.into_inner())[usize::from(chat)] = Some(layer);
 }
 
 /// The uploaded wallpaper texture and its bind group.
@@ -138,8 +142,8 @@ pub struct GlassGpu {
     panel_count: u32,
     wall_pipe: wgpu::RenderPipeline,
     wall_layout: wgpu::BindGroupLayout,
-    wall_ubuf: wgpu::Buffer,
-    wall: Option<WallTex>,
+    wall_ubuf: [wgpu::Buffer; 2],
+    wall: [Option<WallTex>; 2],
     content_pipe: wgpu::RenderPipeline,
     content_ubuf: wgpu::Buffer,
     content_bind: wgpu::BindGroup,
@@ -340,8 +344,8 @@ impl GlassGpu {
             panel_count: 0,
             wall_pipe,
             wall_layout,
-            wall_ubuf: ubuf("glass-wall-u", size_of::<WallU>() as u64),
-            wall: None,
+            wall_ubuf: std::array::from_fn(|_| ubuf("glass-wall-u", size_of::<WallU>() as u64)),
+            wall: [None, None],
             content_bind: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &content_layout,
@@ -355,8 +359,8 @@ impl GlassGpu {
     }
 
     /// Uploads the wallpaper image when it changed.
-    fn ensure_wall(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layer: &WallLayer) {
-        if self.wall.as_ref().is_some_and(|w| w.id == layer.id) {
+    fn ensure_wall(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, index: usize, layer: &WallLayer) {
+        if self.wall[index].as_ref().is_some_and(|w| w.id == layer.id) {
             return;
         }
         let [w, h] = [layer.image.size[0] as u32, layer.image.size[1] as u32];
@@ -384,10 +388,10 @@ impl GlassGpu {
             entries: &[
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 9, resource: self.wall_ubuf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 9, resource: self.wall_ubuf[index].as_entire_binding() },
             ],
         });
-        self.wall = Some(WallTex { id: layer.id, bind });
+        self.wall[index] = Some(WallTex { id: layer.id, bind });
     }
 
     fn ensure_targets(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2]) {
@@ -564,16 +568,17 @@ impl CallbackTrait for BgCallback {
         gpu.ensure_targets(device, queue, screen.size_in_pixels);
         let size = screen.size_in_pixels;
         queue.write_buffer(&gpu.bg_ubuf, 0, bytemuck::bytes_of(&BgU { size: [size[0] as f32, size[1] as f32], time: self.time, light: if self.light { 1.0 } else { 0.0 } }));
-        let layer = WALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(layer) = &layer {
-            gpu.ensure_wall(device, queue, layer);
+        let layers = WALLS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for (index, layer) in layers.iter().enumerate() {
+            let Some(layer) = layer else { continue };
+            gpu.ensure_wall(device, queue, index, layer);
             let (r, ppp) = (layer.rect, screen.pixels_per_point);
             let u = WallU { rect: [r.min.x * ppp, r.min.y * ppp, r.max.x * ppp, r.max.y * ppp], screen: [size[0] as f32, size[1] as f32], radius: layer.radius * ppp, _pad: 0.0, veil: layer.veil.to_srgba_unmultiplied().map(|c| c as f32 / 255.0) };
-            queue.write_buffer(&gpu.wall_ubuf, 0, bytemuck::bytes_of(&u));
+            queue.write_buffer(&gpu.wall_ubuf[index], 0, bytemuck::bytes_of(&u));
         }
         let Some(t) = gpu.targets.as_ref() else { return Vec::new() };
         fullscreen_pass(enc, &t.full, &gpu.bg_pipe, &t.bg_bind);
-        if let (Some(_), Some(w)) = (&layer, &gpu.wall) {
+        if layers.iter().any(Option::is_some) {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("glass-wall"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -585,8 +590,12 @@ impl CallbackTrait for BgCallback {
                 ..Default::default()
             });
             rp.set_pipeline(&gpu.wall_pipe);
-            rp.set_bind_group(0, &w.bind, &[]);
-            rp.draw(0..6, 0..1);
+            for (layer, wall) in layers.iter().zip(&gpu.wall) {
+                if let (Some(_), Some(wall)) = (layer, wall) {
+                    rp.set_bind_group(0, &wall.bind, &[]);
+                    rp.draw(0..6, 0..1);
+                }
+            }
         }
         fullscreen_pass(enc, &t.a, &gpu.copy_pipe, &t.full_bind);
         for _ in 0..2 {

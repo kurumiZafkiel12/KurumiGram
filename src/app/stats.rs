@@ -88,6 +88,8 @@ impl App {
     pub(super) fn stats_view(&mut self, ui: &mut Ui) {
         let Some(peer) = self.stats.peer else { return };
         let screen = ui.max_rect();
+        let mut modal = super::confirm::modal_layer(ui, "stats-bg");
+        let ui = &mut modal;
         ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
         ui.interact(screen, ui.scope_id().with("stats-bg"), Sense::click());
         let rect = Rect::from_center_size(screen.center(), vec2(screen.width().min(620.0) - 20.0, (screen.height() - 40.0).min(860.0)));

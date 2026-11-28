@@ -21,9 +21,12 @@ const NO_KEY_SCREEN: bool = cfg!(feature = "no-key-screen");
 /// Sign-in form fields.
 #[derive(Default)]
 pub(super) struct LoginForm {
+    pub(super) return_to_chooser: bool,
     pub(super) api_id: String,
     pub(super) api_hash: String,
     pub(super) phone: String,
+    country: Option<backend::CountryCode>,
+    country_search: String,
     /// The login email an account without one is asked to bind.
     pub(super) email: String,
     /// Unix time the code screen came up: an email reset waits from here.
@@ -66,15 +69,24 @@ impl App {
     }
 
     pub(super) fn login_view(&mut self, ui: &mut Ui, step: Step) {
+        if step == Step::Accounts {
+            self.account_chooser(ui);
+            return;
+        }
         if let Step::Qr(url) = &step {
-            return self.qr_view(ui, url.as_deref());
+            self.qr_view(ui, url.as_deref());
+            if self.login.return_to_chooser {
+                let r = Rect::from_center_size(ui.max_rect().center_bottom() - vec2(0.0, 25.0), vec2(240.0, 32.0));
+                self.login_back_button(ui, r);
+            }
+            return;
         }
         let screen = ui.max_rect();
         let card_h = match step {
             Step::Creds if NO_KEY_SCREEN => 300.0,
             Step::Creds => 400.0,
             Step::Connecting => 300.0,
-            Step::Phone => 420.0,
+            Step::Phone => 446.0,
             Step::Code(CodeVia::Email { .. }) => 500.0,
             Step::Code(CodeVia::SetUpEmail { .. }) => 420.0,
             _ => 360.0,
@@ -83,7 +95,12 @@ impl App {
         glass::glass(ui.painter(), card, Glass::panel(34.0));
         // Signing in to an added account can be abandoned to return to the already open one.
         let active = self.accounts.active;
-        if let Some(back) = self.accounts.list.iter().find(|a| a.id != active && !a.name.is_empty()).cloned() {
+        if self.login.return_to_chooser {
+            let b = Rect::from_center_size(pos2(card.center().x, (card.bottom() + 29.0).min(screen.bottom() - 20.0)), vec2(card.width(), 34.0));
+            if self.login_back_button(ui, b) {
+                return;
+            }
+        } else if let Some(back) = self.accounts.list.iter().find(|a| a.id != active && !a.name.is_empty()).cloned() {
             let b = Rect::from_center_size(pos2(card.center().x, card.bottom() + 30.0), vec2(card.width(), 38.0));
             if glass::button(ui, b, "account-back", &lf!("← Повернутися до «{}»", "← Back to “{}”", back.name), false, true).clicked() {
                 if self.accounts.list.iter().any(|a| a.id == active && a.name.is_empty()) {
@@ -108,13 +125,15 @@ impl App {
             Step::Creds if NO_KEY_SCREEN => l!("Немає з'єднання з Telegram", "No connection to Telegram").to_owned(),
             Step::Creds => l!("Введіть API ID та API hash з my.telegram.org", "Enter API ID and API hash from my.telegram.org").to_owned(),
             Step::Connecting => l!("Підключення до Telegram…", "Connecting to Telegram…").to_owned(),
+            Step::Phone if self.accounts.list.iter().any(|a| a.id == active && !a.name.is_empty()) =>
+                l!("Сеанс завершено. Увійдіть знову.", "Your session has ended. Sign in again.").to_owned(),
             Step::Phone => l!("Ваш номер телефону у міжнародному форматі", "Your phone number in international format").to_owned(),
             Step::Code(via) => code_subtitle(via),
             Step::Password(h) => match h {
                 Some(h) => lf!("Пароль двоетапної перевірки (підказка: {h})", "Two-step verification password (hint: {h})"),
                 None => l!("Пароль двоетапної перевірки", "Two-step verification password").to_owned(),
             },
-            Step::Qr(_) => unreachable!(),
+            Step::Qr(_) | Step::Accounts => unreachable!(),
         };
         let galley = p.layout(subtitle, FontId::proportional(14.0), ink_dim(), card.width() - 64.0);
         p.galley(pos2(card.center().x - galley.size().x / 2.0, y), galley.clone(), ink_dim());
@@ -127,15 +146,19 @@ impl App {
         }
 
         let field = |y: f32| Rect::from_min_size(pos2(card.left() + 32.0, y), vec2(card.width() - 64.0, 46.0));
+        if step == Step::Phone {
+            self.login_country_picker(ui, field(y));
+            y += 48.0;
+        }
         let mut submit = false;
         let mut fields: Vec<(&mut String, &str, bool)> = match &step {
             Step::Creds if NO_KEY_SCREEN => Vec::new(),
             Step::Creds => vec![(&mut self.login.api_id, "API ID", false), (&mut self.login.api_hash, "API hash", false)],
-            Step::Phone => vec![(&mut self.login.phone, "+380 00 000 00 00", false)],
+            Step::Phone => vec![(&mut self.login.phone, l!("Номер телефону", "Phone number"), false)],
             Step::Code(CodeVia::SetUpEmail { .. }) => vec![(&mut self.login.email, l!("Електронна пошта", "Email"), false)],
             Step::Code(_) => vec![(&mut self.login.code, l!("Код", "Code"), false)],
             Step::Password(_) => vec![(&mut self.login.password, l!("Пароль", "Password"), true)],
-            Step::Connecting | Step::Qr(_) => unreachable!(),
+            Step::Connecting | Step::Qr(_) | Step::Accounts => unreachable!(),
         };
         for (text, hint, pw) in fields.iter_mut() {
             let r = glass::text_field(ui, field(y), text, hint, *pw);
@@ -254,7 +277,13 @@ impl App {
                     return;
                 }
             },
-            Step::Phone => Cmd::RequestCode(self.login.phone.clone()),
+            Step::Phone => {
+                let Some(phone) = international_phone(&self.login.phone, self.login.country.as_ref().map(|c| (c.iso2.as_str(), c.code.as_str()))) else {
+                    self.toast = Some((l!("Оберіть країну або введіть міжнародний номер", "Choose a country or enter an international number").into(), 0.0, true));
+                    return;
+                };
+                Cmd::RequestCode(phone)
+            }
             Step::Code(CodeVia::SetUpEmail { .. }) if !self.login.email.contains('@') => {
                 self.toast = Some((l!("Невірна адреса пошти", "Invalid email address").into(), 0.0, true));
                 return;
@@ -262,7 +291,7 @@ impl App {
             Step::Code(CodeVia::SetUpEmail { .. }) => Cmd::SetUpLoginEmail(self.login.email.trim().to_owned()),
             Step::Code(_) => Cmd::SubmitCode(self.login.code.clone()),
             Step::Password(_) => Cmd::SubmitPassword(self.login.password.clone()),
-            Step::Connecting | Step::Qr(_) => return,
+            Step::Connecting | Step::Qr(_) | Step::Accounts => return,
         };
         self.busy = true;
         self.send(cmd);
@@ -272,8 +301,14 @@ impl App {
 impl App {
     /// Sign-in steps and the account coming or going.
     pub(super) fn login_event(&mut self, ev: Ev) {
+        if self.backend.is_none() && matches!(self.screen, Screen::Login(Step::Accounts)) {
+            return;
+        }
         match ev {
-            Ev::NeedPhone => self.screen = Screen::Login(Step::Phone),
+            Ev::NeedPhone => {
+                self.screen = Screen::Login(Step::Phone);
+                self.load_phone_countries();
+            }
             Ev::NeedCode(via) => {
                 self.login.code.clear();
                 self.login.code_at = jiff::Timestamp::now().as_second();
@@ -286,6 +321,7 @@ impl App {
                 }
             }
             Ev::LoggedIn(name) => {
+                self.login.return_to_chooser = false;
                 self.accounts.set_name(self.accounts.active, &name);
                 self.accounts.save();
                 self.me = name;
@@ -294,28 +330,148 @@ impl App {
                 self.login.password.clear();
                 self.refresh_lang_pack();
                 self.send(Cmd::LoadPeerColors);
+                if self.custom_emoji.needs_catalog_for_quick_reactions() {
+                    self.send(Cmd::LoadMoreReactions);
+                }
             }
             Ev::LoggedOut => {
                 self.message_archive.forget();
-                // Other accounts remain: remove this one and move to the next.
-                if self.accounts.list.len() > 1 {
-                    let gone = self.accounts.active;
-                    self.accounts.remove(gone);
-                    let next = self.accounts.active;
-                    self.switch_account(next);
-                    return;
-                }
-                self.accounts.set_name(self.accounts.active, "");
-                self.accounts.save();
-                self.chats.clear();
-                self.history.clear();
-                self.textures.clear();
-                self.custom_emoji.clear();
-                self.selected = None;
-                self.screen = Screen::Login(Step::Creds);
+                self.screen = Screen::Login(Step::Accounts);
+                self.show_account_chooser();
             }
             _ => {}
         }
+    }
+
+    fn login_country_picker(&mut self, ui: &mut Ui, rect: Rect) {
+        let label = self.login.country.as_ref().map(|country| format!("{}  +{}", country.name, country.code))
+            .unwrap_or_else(|| l!("Країна або регіон", "Country or region").into());
+        let query = &mut self.login.country_search;
+        let codes = self.account_actions.country_codes();
+        let mut chosen = None;
+        let mut retry = false;
+        let button = glass::button(ui, rect, "login-country", &label, false, true);
+        let icon = |x| Rect::from_center_size(pos2(x, rect.center().y), vec2(17.0, 17.0));
+        icons::draw(ui.painter(), icon(rect.left() + 22.0), Icon::Globe, ink_dim());
+        icons::draw(ui.painter(), icon(rect.right() - 22.0), Icon::ChevronDown, ink_dim());
+        let list_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 235.0);
+        let opened = button.clicked();
+        egui::Popup::menu(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(rect.width())
+            .show(|ui| {
+                    if codes.is_empty() {
+                        retry = ui.button(l!("Повторити", "Retry")).clicked();
+                        return;
+                    }
+                    let search = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover()).0;
+                    let search = glass::text_field(ui, search, query, l!("Пошук країни або коду", "Search country or calling code"), false);
+                    if opened {
+                        search.request_focus();
+                    }
+                    let needle = query.trim().trim_start_matches('+').to_lowercase();
+                    let mut seen = HashSet::new();
+                    let mut rows: Vec<_> = codes.iter().filter(|c| {
+                        seen.insert((&c.iso2, &c.code)) &&
+                            (c.name.to_lowercase().contains(&needle) || c.default_name.to_lowercase().contains(&needle)
+                                || c.iso2.to_lowercase().starts_with(&needle) || c.code.starts_with(&needle))
+                    }).collect();
+                    rows.sort_by_key(|country| &country.name);
+                    egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+                        for country in rows {
+                            if ui.selectable_label(false, format!("{}  +{}", country.name, country.code)).clicked() {
+                                chosen = Some(country.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+        if let Some(chosen) = chosen {
+            self.login.country = Some(chosen);
+            self.login.country_search.clear();
+        }
+        if retry {
+            self.load_phone_countries();
+        }
+    }
+
+    fn login_back_button(&mut self, ui: &mut Ui, rect: Rect) -> bool {
+        if glass::button(ui, rect, "return-account-chooser", l!("До вибору акаунта", "Back to account selection"), false, true).clicked() {
+            self.show_account_chooser();
+            return true;
+        }
+        false
+    }
+
+    fn account_chooser(&mut self, ui: &mut Ui) {
+        let screen = ui.max_rect();
+        let profiles: Vec<_> = self.accounts.list.iter().filter(|a| !a.name.is_empty()).cloned().collect();
+        let list_h = (profiles.len() as f32 * 52.0).min((screen.height() - 190.0).max(52.0));
+        let card = Rect::from_center_size(screen.center(), vec2(390.0_f32.min(screen.width() - 28.0), 144.0 + list_h));
+        glass::glass(ui.painter(), card, Glass::panel(30.0).with_shadow());
+        ui.painter().text(card.center_top() + vec2(0.0, 27.0), Align2::CENTER_TOP,
+            l!("Оберіть акаунт", "Choose an account"), FontId::proportional(23.0), ink());
+        let area = Rect::from_min_size(card.left_top() + vec2(22.0, 62.0), vec2(card.width() - 44.0, list_h));
+        let mut child = ui.new_child(UiBuilder::new().id_salt("login-accounts").max_rect(area));
+        child.set_clip_rect(area);
+        let mut account = None;
+        egui::ScrollArea::vertical().max_height(list_h).show(&mut child, |ui| {
+            for profile in &profiles {
+                let (r, _) = ui.allocate_exact_size(vec2(area.width() - 4.0, 46.0), Sense::hover());
+                let name = if accounts::session_path(profile.id).is_file() {
+                    profile.name.clone()
+                } else {
+                    let name = &profile.name;
+                    lf!("{name} · Увійти знову", "{name} · Sign in again")
+                };
+                if glass::button(ui, r, ("choose-login", profile.id), &name, false, true).clicked() {
+                    account = Some(profile.id);
+                }
+            }
+        });
+        let add = Rect::from_min_size(pos2(area.left(), card.bottom() - 62.0), vec2(area.width(), 42.0));
+        if let Some(id) = account {
+            self.switch_account(id);
+        } else if glass::button(ui, add, "new-login", l!("Увійти в новий акаунт", "Sign in to a new account"), true, true).clicked() {
+            if let Some(id) = self.accounts.list.iter().find(|a| a.name.is_empty()).map(|a| a.id) {
+                self.switch_account(id);
+            } else {
+                self.add_account();
+            }
+        }
+    }
+}
+
+fn international_phone(input: &str, country: Option<(&str, &str)>) -> Option<String> {
+    let input = input.trim();
+    let digits = backend::phone_digits(input);
+    let number = if input.starts_with('+') {
+        digits
+    } else if let Some(number) = digits.strip_prefix("00") {
+        number.to_owned()
+    } else {
+        if digits.is_empty() { return None; }
+        let (iso, code) = country?;
+        let national = if matches!(iso, "JP" | "GB" | "FR" | "DE" | "AU" | "NZ" | "KR") {
+            digits.strip_prefix('0').unwrap_or(&digits)
+        } else { &digits };
+        if national.is_empty() { return None; }
+        format!("{code}{national}")
+    };
+    (number.len() > 3 && number.len() <= 15).then(|| format!("+{number}"))
+}
+
+#[cfg(test)]
+mod phone_tests {
+    use super::international_phone;
+
+    #[test]
+    fn local_and_already_international_numbers() {
+        assert_eq!(international_phone("090-1234-5678", Some(("JP", "81"))).as_deref(), Some("+819012345678"));
+        assert_eq!(international_phone("+86 138 0013 8000", Some(("JP", "81"))).as_deref(), Some("+8613800138000"));
+        assert_eq!(international_phone("0086 138 0013 8000", None).as_deref(), Some("+8613800138000"));
+        assert_eq!(international_phone("06 123456", Some(("IT", "39"))).as_deref(), Some("+3906123456"));
+        assert_eq!(international_phone("090-1234-5678", None), None);
     }
 }
 
